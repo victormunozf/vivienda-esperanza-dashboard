@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import altair as alt
 import streamlit as st
 from supabase import create_client
 
@@ -232,10 +233,13 @@ div.stButton>button[kind="primary"],div.stDownloadButton>button[kind="primary"] 
 [data-testid="stDataFrame"] canvas, [data-testid="stDataEditor"] canvas {filter:none!important}
 [data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:0!important}
 .ve-sidebar-identity{margin-top:-8px!important}
-.ve-gauge-v4{height:263px!important;min-height:263px!important;box-sizing:border-box}
+.ve-gauge-v4{height:auto;min-height:365px;box-sizing:border-box;gap:10px;padding:18px 14px 20px}
+.ve-gauge-v4 .ve-gauge-caption{margin-top:auto;padding-top:8px;overflow-wrap:anywhere}
+.ve-gauge-v4 .ve-legend{width:100%;min-height:88px;line-height:1.55;overflow-wrap:anywhere}
+.ve-gauge-v4 .ve-gauge-value{overflow-wrap:anywhere;max-width:100%}
 .ve-gauge-v4 .ve-gauge-caption{min-height:34px}
 .ve-hero{margin-top:21px!important}
-@media(max-width:900px){.ve-gauge-v4{height:240px!important;min-height:240px!important}}
+@media(max-width:900px){.ve-gauge-v4{height:auto;min-height:365px}}
 
 </style>""", unsafe_allow_html=True)
 
@@ -291,6 +295,7 @@ PAGINAS = [
     ("📋", "Inventario y compras"),
     ("🧾", "Presupuesto y APU"),
     ("💰", "Costos y valorización"),
+    ("🤝", "Valor agregado"),
     ("📐", "Paneles OSB"),
     ("🗂️", "Reportes e historial"),
 ]
@@ -367,6 +372,23 @@ presupuesto_df = numeric_frame(presupuesto_df, ["cantidad", "valor_unitario_clp"
 apu_df = numeric_frame(apu_df, ["cantidad_recurso", "precio_unitario_clp", "valor_total_clp"])
 total_presupuesto = float(presupuesto_df["valor_total_clp"].sum()) if "valor_total_clp" in presupuesto_df.columns else 0.0
 
+# Curvas reconstruidas: porcentajes acumulados, no registros históricos.
+fechas = pd.to_datetime(["2026-10-05","2026-10-11","2026-10-18","2026-10-25","2026-11-01","2026-11-08","2026-11-15","2026-11-22","2026-11-29","2026-12-06","2026-12-09","2026-12-10"])
+curva_obra = pd.DataFrame({"Fecha": fechas, "CPTP": [0,5,13,25,39,53,67,79,89,97,99,100], "CPTR": [0,2,6,17,31,46,61,75,88,97,100,100]})
+for serie in ["CPTP", "CPTR"]:
+    curva_obra[serie] = curva_obra[serie] * total_presupuesto / 100
+pendientes = int(presupuesto_df.get("estado_cantidad", pd.Series(dtype=str)).fillna("").str.contains("Pendiente",case=False).sum())
+def mostrar_curva_obra():
+    st.subheader("Curva S de construcción · CPTP y CPTR")
+    st.caption("Reconstrucción ilustrativa retrospectiva; no es línea base aprobada ni avance medido. Costos directos netos del presupuesto registrado. No representa costo real pagado.")
+    if total_presupuesto <= 0:
+        st.info("Carga el presupuesto para valorizar las curvas.")
+        return
+    datos = curva_obra.melt("Fecha", var_name="Serie", value_name="CLP")
+    graf = alt.Chart(datos).mark_line(point=True).encode(x=alt.X("Fecha:T",title="Fecha"), y=alt.Y("CLP:Q",title="CLP acumulados"), color=alt.Color("Serie:N",scale=alt.Scale(domain=["CPTP","CPTR"],range=["#1763a1","#16876b"])), tooltip=["Fecha:T","Serie:N",alt.Tooltip("CLP:Q",format=",.0f")]).properties(height=330).configure(background="white").configure_axis(labelColor="#111111",titleColor="#111111").configure_legend(labelColor="#111111",titleColor="#111111")
+    st.altair_chart(graf, use_container_width=True, theme=None)
+    excel_download(curva_obra,"curva_s_estimada.xlsx","Descargar curva S estimada")
+
 movimientos, ok_movimientos = safe_fetch("movimientos_valorizacion")
 inventario, ok_inventario = safe_fetch("inventario_reuso")
 if not ok_movimientos:
@@ -420,124 +442,91 @@ if pagina == "📊 Dashboard":
     total_compras = float(movimientos["costo_material_clp"].sum()) if not movimientos.empty else 0.0
     costo_desechos = costos
     presupuesto_obra = total_presupuesto
-    k1, k2, k3, k4 = st.columns(4)
+    import math
+    formatos, ok_formatos = safe_fetch("formatos_materiales")
+    destinos, ok_destinos = safe_fetch("destinos_excedentes")
+    retiros, ok_retiros = safe_fetch("gestion_retiros")
+    balance = pd.DataFrame()
+    compra = instalado = excedente = retorno = reuso = descarte = valor_reuso = 0.0
+    if ok_formatos and not formatos.empty and not presupuesto_df.empty:
+        balance = formatos.merge(presupuesto_df[["numero", "cantidad"]], left_on="codigo", right_on="numero")
+        for c in ["contenido", "factor_neto", "recargo", "precio_base", "cantidad"]:
+            balance[c] = pd.to_numeric(balance[c], errors="raise")
+        balance["Instalado"] = balance.cantidad * balance.factor_neto
+        balance["Envases"] = ((balance.Instalado*(1+balance.recargo)/balance.contenido)-1e-9).apply(math.ceil).clip(lower=0)
+        balance["Adquirido"] = balance.Envases*balance.contenido
+        balance["Excedente"] = (balance.Adquirido-balance.Instalado).clip(lower=0)
+        balance["CLP adquirido"] = balance.Adquirido*balance.precio_base
+        balance["CLP instalado"] = balance.Instalado*balance.precio_base
+        compra = balance["CLP adquirido"].sum(); instalado = balance["CLP instalado"].sum(); excedente = compra-instalado
+    clasificado = not balance.empty and ok_destinos and not destinos.empty
+    if clasificado:
+        balance = balance.merge(destinos[["codigo","material","fraccion_reutilizable","factor_precio_reuso","fraccion_bodega"]],on=["codigo","material"],how="left",validate="one_to_one")
+        clasificado = not balance[["fraccion_reutilizable","factor_precio_reuso","fraccion_bodega"]].isna().any().any()
+    if clasificado:
+        for c in ["fraccion_reutilizable","factor_precio_reuso","fraccion_bodega"]: balance[c]=pd.to_numeric(balance[c])
+        # Fracción del excedente apta para retorno, escenario editable, no retorno comprobado.
+        balance["Retorno"] = balance.Excedente * balance.fraccion_bodega
+        saldo = (balance.Excedente-balance.Retorno).clip(lower=0)
+        balance["Retazo reutilizable"] = saldo*balance.fraccion_reutilizable
+        balance["Residuo"] = saldo-balance["Retazo reutilizable"]
+        balance["Valor retorno"] = balance.Retorno*balance.precio_base
+        balance["Valor reuso"] = balance["Retazo reutilizable"]*balance.precio_base*balance.factor_precio_reuso
+        retorno=balance["Valor retorno"].sum(); valor_reuso=balance["Valor reuso"].sum()
+        reuso=(balance["Retazo reutilizable"]*balance.precio_base).sum(); descarte=(balance.Residuo*balance.precio_base).sum()
+    costo_desechos = sum(number(v) for v in retiros.get("costo_clp", [])) if ok_retiros else None
+    def tarjeta(titulo,monto,segmentos,nota,centro=""):
+        total=sum(max(0,v) for _,v,_ in segmentos); pos=0; stops=[]; ley=[]
+        for nombre,v,color in segmentos:
+            fin=pos+(max(0,v)/total*100 if total else 0)
+            if fin>pos: stops.append(f"{color} {pos:.6f}% {fin:.6f}%")
+            pos=fin
+            ley.append(f"<div style='text-align:left;font-size:.76rem;color:#15283c'><span style='color:{color}'>●</span> {escape(nombre)}: {money(v)}</div>")
+        fill='conic-gradient('+','.join(stops)+')' if len(stops)>1 else (stops[0].split()[0] if stops else '#e5ecf2')
+        st.markdown(f"""<div class='ve-gauge-card ve-gauge-v4' style='justify-content:flex-start'><div class='ve-gauge-title'>{escape(titulo)}</div><div class='ve-gauge-value'>{escape(monto)}</div><div class='ve-gauge-ring' style='background:{fill}'><div class='ve-gauge-inner'>{escape(centro)}</div></div><div class='ve-legend'>{''.join(ley)}</div><div class='ve-gauge-caption'>{escape(nota)}</div></div>""",unsafe_allow_html=True)
+    k1,k2,k3,k4=st.columns(4)
     with k1:
-        gauge_card("Costo total de la obra", money(presupuesto_obra), None, "#1763a1", "Suma de partidas del presupuesto", "🏗️")
+        seg=[]
+        if not apu_df.empty and not presupuesto_df.empty:
+            d=apu_df.merge(presupuesto_df[["id","cantidad"]],left_on="partida_id",right_on="id")
+            d["CLP"]=d.valor_total_clp*d.cantidad
+            d["cat"]=d.tipo_recurso.map({"Material":"Materiales","Mano de obra":"Mano de obra","Equipo":"Maquinaria y herramientas","Subcontrato":"Materiales","Otro":"Materiales"})
+            g=d.groupby("cat").CLP.sum()
+            seg=[(n,float(g.get(n,0)),c) for n,c in [("Materiales","#1763a1"),("Mano de obra","#16876b"),("Maquinaria y herramientas","#e0a32b")]]
+        tarjeta("Valor total de la obra",money(presupuesto_obra),seg,"Costo directo neto estimado")
+        if seg and abs(sum(v for _,v,_ in seg)-presupuesto_obra)>10: st.warning("APU no conciliado con presupuesto.")
     with k2:
-        gauge_card("Costo de materiales utilizados", money(total_compras),
-                   total_compras / presupuesto_obra * 100 if presupuesto_obra > 0 else None,
-                   "#3286bf", "Compras registradas / presupuesto de obra", "🧱")
+        tarjeta("Material comprado",money(compra) if not balance.empty else "—",[("Material instalado",instalado,"#1763a1"),("Excedente",excedente,"#e0a32b")] if not balance.empty else [],"Materiales analizados",f"{instalado/compra*100:.1f}%" if compra else "—")
     with k3:
-        gauge_card("Costo de residuos y gestión", money(costo_desechos),
-                   costo_desechos / presupuesto_obra * 100 if presupuesto_obra > 0 else None,
-                   "#e07763", "Retiro y recuperación registrados · salida", "🚚")
+        seg=[("Costo de gestión",costo_desechos,"#e07763"),("Resto de referencia",max(0,presupuesto_obra-costo_desechos),"#e5ecf2")] if costo_desechos is not None else []
+        tarjeta("Costo de residuos y gestión",money(costo_desechos) if costo_desechos is not None else "—",seg,"Respecto del costo total de la obra",f"{costo_desechos/presupuesto_obra*100:.2f}%" if costo_desechos is not None and presupuesto_obra else "—")
     with k4:
-        gauge_card("Valor potencial de reutilización", money(potencial),
-                   potencial / total_compras * 100 if total_compras > 0 else None,
-                   "#23a77c", "Estimación, no ingreso efectivo", "♻️")
-    st.caption("Los porcentajes solo se calculan cuando existe una base monetaria registrada. Los valores en cero indican ausencia de registros o monto nulo, no necesariamente ausencia de residuos.")
-
-    st.markdown("#### Evolución mensual · Curva S de costos y valorización")
-    if movimientos.empty:
-        c_curva, c_balance = st.columns(2)
-        with c_curva:
-            st.markdown("<div class='ve-empty-chart'><div class='ve-empty-icon'>📈</div><b>Curva S mensual</b><p>Sin registros fechados. Se mostrará el acumulado de costos de materiales, gestión de residuos y beneficios acreditados.</p></div>", unsafe_allow_html=True)
-        with c_balance:
-            st.markdown("<div class='ve-empty-chart'><div class='ve-empty-icon'>📊</div><b>Balance económico mensual</b><p>Los costos se presentarán como egresos y las recuperaciones acreditadas como ingresos.</p></div>", unsafe_allow_html=True)
-    else:
-        hist = movimientos.copy()
-        hist["mes"] = pd.to_datetime(hist["fecha"], errors="coerce").dt.to_period("M").dt.to_timestamp()
-        hist = hist.dropna(subset=["mes"])
-        if hist.empty:
-            st.info("Los movimientos aún no tienen fechas válidas para construir la curva S.")
-        else:
-            hist["materiales"] = hist["costo_material_clp"]
-            hist["residuos"] = hist["costos_clp"]
-            hist["recuperacion"] = hist.apply(
-                lambda r: number(r["beneficios_clp"]) if r["estado"] == "Verificado documentalmente"
-                and str(r.get("evidencia") or "").strip() else 0.0, axis=1)
-            mensual = hist.groupby("mes")[["materiales", "residuos", "recuperacion"]].sum().sort_index()
-            mensual = mensual.reindex(pd.date_range(mensual.index.min(), mensual.index.max(), freq="MS"), fill_value=0)
-            curva = pd.DataFrame(index=mensual.index)
-            curva["Materiales acumulados (CLP)"] = mensual["materiales"].cumsum()
-            curva["Gestión de residuos acumulada (CLP)"] = mensual["residuos"].cumsum()
-            curva["Recuperación acreditada acumulada (CLP)"] = mensual["recuperacion"].cumsum()
-            st.line_chart(curva, x_label="Mes", y_label="CLP acumulados", height=310)
-            balance = (mensual["recuperacion"] - mensual["residuos"]).rename("Balance mensual neto (CLP)")
-            st.markdown("#### Balance mensual · egresos negativos y recuperación positiva")
-            st.bar_chart(balance, x_label="Mes", y_label="CLP netos", height=230)
-            st.caption("Balance neto = beneficios acreditados − costos de gestión registrados. La curva S no incluye presupuesto programado hasta contar con una planificación mensual.")
-
-    # Indicadores adicionales de la línea base, independientes de las ventas realizadas.
-    st.markdown("#### 🏗️ Línea base de paneles y escenario de recuperación")
-    if escenario:
-        base1, base2, base3, base4 = st.columns(4)
-        base1.metric("Valor OSB nuevo comparable", money(escenario.get("valor_osb_nuevo_comparable_clp")), help="Precio de referencia de tableros nuevos comparables; NO es el costo real de adquisición ni el valor de los paneles armados.")
-        base2.metric("Superficie OSB inicial", f"{number(escenario.get('area_osb_inicial_m2')):.2f} m²")
-        base3.metric("Superficie neta teórica", f"{number(escenario.get('area_neta_teorica_m2')):.2f} m²")
-        base4.metric("Ocupación geométrica teórica", f"{number(escenario.get('ocupacion_geometrica_pct')):.2f} %", help="Superficie nominal menos vanos / superficie nominal. NO representa recuperación de residuos.")
-        st.caption("Referencia comercial, no ingreso: " + str(escenario.get("estado_comercial") or "Sin transacción") + ". Comprador potencial: " + str(escenario.get("comprador_potencial") or "Sin identificar"))
-    else:
-        st.info("La línea base OSB todavía no está disponible. Verifica que la vista vw_escenario_paneles y el registro VE-OSB-BASE-2026 existan en Supabase.")
-        if error_escenario and st.session_state.get("admin", False):
-            with st.expander("Detalle técnico de consulta (administrador)"):
-                st.code(error_escenario)
-    st.markdown("<div class='ve-section-heading'>Indicador de recuperación potencial</div>", unsafe_allow_html=True)
-    pg1, pg2 = st.columns(2)
-    with pg1:
-        gauge_card("Proyección económica", money(potencial),
-                   potencial / total_compras * 100 if total_compras > 0 else None,
-                   "#28a58c", "Valor potencial / compras registradas; indicador referencial", "◎")
-    with pg2:
-        gauge_card("Recuperación física acreditada", f"{porcentaje:.1f} %" if porcentaje is not None else "Sin base",
-                   porcentaje, "#2085b2", "kg recuperados / kg generados, solo registros verificados", "♻️")
-    st.markdown("<div class='ve-note'>Las cantidades de entrada y salida deben compararse por material y unidad. No se suman m², m³, kg y unidades entre sí. Los recortes OSB no se consideran recuperados hasta acreditar su destino.</div>", unsafe_allow_html=True)
-    st.subheader("Balance general de la obra")
-    st.caption("Los costos corresponden a movimientos registrados. Los valores de reuso son potenciales, no ventas realizadas.")
-    b1, b2, b3 = st.columns(3)
-    b1.metric("Gastos registrados", money(costos))
-    b2.metric("Reuso potencial", money(potencial))
-    b3.metric("Ventas acreditadas", money(float(validos["ingreso_venta_clp"].sum())) if not movimientos.empty else money(0))
-    if not movimientos.empty:
-        st.markdown("#### Detalle de gastos por movimiento")
-        gastos_detalle = movimientos.loc[movimientos["costos_clp"] > 0].copy()
-        if not gastos_detalle.empty:
-            columnas_gasto = ["fecha", "etapa", "familia", "material", "costo_retiro_clp", "costo_recuperacion_clp", "costos_clp", "estado", "responsable"]
-            st.dataframe(gastos_detalle[[c for c in columnas_gasto if c in gastos_detalle.columns]], use_container_width=True, hide_index=True)
-            excel_download(gastos_detalle, "gastos_vivienda_esperanza.xlsx", "⬇️ Exportar gastos a Excel")
-        else:
-            st.info("No hay gastos registrados en movimientos.")
-    if not inventario.empty:
-        st.markdown("#### Materiales con potencial de valorización")
-        materiales_detalle = inventario.loc[inventario["valor_potencial_clp"] > 0].copy()
-        cols_mat = ["fecha_medicion", "familia", "material", "cantidad", "unidad", "precio_reuso_clp", "valor_potencial_clp", "destino", "estado", "fuente_precio"]
-        st.dataframe(materiales_detalle[[c for c in cols_mat if c in materiales_detalle.columns]], use_container_width=True, hide_index=True)
-    if escenario:
-        with st.expander("📐 Detalle de la línea base OSB y posible comprador"):
-            st.write("**Código:**", escenario.get("codigo", ""))
-            st.write("**Paneles:**", escenario.get("paneles", ""))
-            st.write("**Área de vanos nominal:**", f"{number(escenario.get('area_vanos_nominal_m2')):.2f} m²")
-            st.write("**Corte geométrico:**", f"{number(escenario.get('corte_geometrico_pct')):.2f} %")
-            st.write("**Comprador potencial (no confirmado):**", escenario.get("comprador_potencial") or "Pendiente")
-            st.write("**Estado comercial:**", escenario.get("estado_comercial") or "Sin transacción")
-            st.write("**Observaciones:**", escenario.get("observaciones") or "")
-    st.divider()
-    st.subheader("Distribución económica por familia")
-    if movimientos.empty:
-        st.info("Aún no hay movimientos de valorización. Los indicadores se completarán con datos medidos y documentados.")
-    else:
-        grouped = movimientos.groupby("familia", as_index=False)[["costos_clp", "beneficios_clp"]].sum()
-        st.bar_chart(grouped.set_index("familia"))
-        st.caption("Comparación en CLP. No se suman kg, m² y m³ como si fueran unidades equivalentes.")
-    st.markdown("#### Antecedentes geométricos del proyecto")
-    a, b, c = st.columns(3)
-    a.metric("Paneles prefabricados", "54")
-    b.metric("Superficie OSB nominal por cara", "160,75 m²")
-    c.metric("Recorte nominal de 6 ventanas", "6,00 m²")
-    st.info("Los recortes de ventanas informados fueron enviados a desecho. No se registran como recuperados. Los precios de reuso requieren cotización y evidencia.")
-    if not inventario.empty:
-        st.markdown("#### Inventario por familia")
-        st.bar_chart(inventario.groupby("familia")["valor_potencial_clp"].sum())
+        recuperable=retorno+valor_reuso
+        tarjeta("Valor potencial de reutilización",money(recuperable) if clasificado else "—",[("Devolución a bodega",retorno,"#1763a1"),("Retazos valorizables",valor_reuso,"#16876b"),("Saldo no recuperado",max(0,excedente-recuperable),"#e0a32b")] if clasificado else [],"Respecto del valor del excedente",f"{recuperable/excedente*100:.1f}%" if clasificado and excedente else "—")
+    st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
+    st.caption("Valores estimados; compras, cortes, retornos y precios de reuso por validar. El saldo no recuperado incluye pérdida de valor comercial y residuos. El retiro inicial se registra una sola vez en este indicador.")
+    if not balance.empty:
+        with st.expander("Detalle del balance y destino de materiales"):
+            cols=["codigo","material","unidad","formato","Instalado","Envases","Adquirido","Excedente","CLP adquirido","CLP instalado"]
+            if clasificado: cols += ["Retorno","Retazo reutilizable","Residuo","Valor retorno","Valor reuso"]
+            st.dataframe(balance[cols],hide_index=True,use_container_width=True)
+            excel_download(balance,"balance_materiales.xlsx","Descargar balance")
+    if ok_retiros:
+        with st.expander("Registro de retiros"):
+            st.dataframe(retiros,hide_index=True,use_container_width=True)
+    if st.session_state.get("admin",False) and ok_destinos and not destinos.empty:
+        with st.expander("Editar escenario de reutilización"):
+            edit=st.data_editor(destinos[["id","codigo","material","fraccion_reutilizable","factor_precio_reuso","fraccion_bodega"]],disabled=["id","codigo","material"],column_config={c:st.column_config.NumberColumn(min_value=0.,max_value=1.,step=.05) for c in ["fraccion_reutilizable","factor_precio_reuso","fraccion_bodega"]},hide_index=True,key="destinos_v9")
+            if st.button("Guardar factores de reutilización"):
+                try:
+                    for r in edit.to_dict("records"):
+                        db.table("destinos_excedentes").update({c:float(r[c]) for c in ["fraccion_reutilizable","factor_precio_reuso","fraccion_bodega"]}).eq("id",int(r["id"])).execute()
+                    st.rerun()
+                except Exception as exc: st.error(str(exc))
+    mostrar_curva_obra()
+    grafana_url = setting("grafana", "dashboard_url")
+    if grafana_url.startswith("https://"):
+        st.link_button("Abrir gráficos en Grafana", grafana_url)
 
 if pagina == "🧱 Centros de materiales":
     st.subheader("🧱 Centros de materiales y rutas de gestión")
@@ -882,6 +871,26 @@ if pagina == "🧾 Presupuesto y APU":
                     except Exception as exc:
                         st.error(f"No se pudo guardar el APU: {exc}")
     st.caption("El APU detalla costos unitarios por recurso. El valor unitario del presupuesto se mantiene independiente hasta que se concilien rendimientos, gastos generales, utilidad e impuestos.")
+
+if pagina == "🤝 Valor agregado":
+    st.subheader("Aportes económicos de la construcción")
+    mano = 0.0
+    if not apu_df.empty and not presupuesto_df.empty:
+        mo = apu_df[apu_df["tipo_recurso"] == "Mano de obra"].merge(presupuesto_df[["id","cantidad"]],left_on="partida_id",right_on="id")
+        mano = float((mo["valor_total_clp"] * mo["cantidad"]).sum())
+    c1,c2 = st.columns(2)
+    c1.metric("Costo directo registrado",money(total_presupuesto))
+    c2.metric("Mano de obra voluntaria equivalente",money(mano))
+    st.caption("Estimación comercial según APU, no horas certificadas ni pago efectivo. Donaciones nuevas no son RCD.")
+    don = st.number_input("Materiales nuevos donados (CLP netos) · simulación",min_value=0.0,step=10000.0)
+    reu = st.number_input("Materiales recuperados incorporados (CLP netos) · simulación",min_value=0.0,step=10000.0)
+    aporte = mano + don + reu
+    st.metric("Aporte económico estimado",money(aporte))
+    if total_presupuesto and aporte <= total_presupuesto:
+        st.metric("Proporción del presupuesto registrado",f"{aporte/total_presupuesto:.1%}")
+    elif aporte > total_presupuesto:
+        st.warning("Los aportes superan la base registrada. Revisa duplicidades y partidas pendientes.")
+    st.caption("Simulación no guardada. No equivale a desembolso efectivo. Evitar contar el mismo material como donación y recuperación.")
 
 if pagina == "🗂️ Reportes e historial":
     st.subheader("Historial y trazabilidad")
