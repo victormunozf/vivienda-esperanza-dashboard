@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import altair as alt
+import plotly.graph_objects as go
 import streamlit as st
 from supabase import create_client
 
@@ -197,7 +198,7 @@ div.stButton>button[kind="primary"],div.stDownloadButton>button[kind="primary"] 
 [data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:.4rem!important}
 [data-testid="stSidebar"] .block-container {padding-top:0!important}
 .ve-sidebar-identity {text-align:center;margin:-4px -6px 12px;padding:13px 9px 15px;
-  background:linear-gradient(160deg,#f9fbff,#eaf1f7);border-radius:0 0 16px 16px;border:1px solid #e1e9f0}
+  background:linear-gradient(160deg,#f9fbff,#eaf1f7);border-radius:16px!important;border:1px solid #e1e9f0}
 .ve-sidebar-identity .ve-brand-logo {display:block;margin:0 auto 10px;width:100%;max-width:205px;
   max-height:80px;object-fit:contain;background:#fff;border-radius:12px;padding:8px 12px;box-shadow:0 3px 9px #0c28451c}
 .ve-sidebar-identity .ve-brand-word{margin:0 auto 10px;max-width:205px}
@@ -241,6 +242,40 @@ div.stButton>button[kind="primary"],div.stDownloadButton>button[kind="primary"] 
 .ve-hero{margin-top:21px!important}
 @media(max-width:900px){.ve-gauge-v4{height:auto;min-height:365px}}
 
+/* Enlace de antecedentes: mismo contraste que navegación lateral. */
+[data-testid="stSidebar"] [data-testid="stLinkButton"] a,
+[data-testid="stSidebar"] [data-testid="stLinkButton"] button {
+ background:#1b4564!important;color:#fff!important;border:1px solid #48718b!important;
+ border-radius:13px!important;min-height:47px!important;font-weight:700!important;
+ text-decoration:none!important;
+}
+[data-testid="stSidebar"] [data-testid="stLinkButton"] a *,
+[data-testid="stSidebar"] [data-testid="stLinkButton"] button * {color:#fff!important;fill:#fff!important}
+[data-testid="stSidebar"] [data-testid="stLinkButton"] a:hover,
+[data-testid="stSidebar"] [data-testid="stLinkButton"] button:hover,
+[data-testid="stSidebar"] [data-testid="stLinkButton"] a:focus-visible {
+ background:#e9f7fc!important;color:#0c3854!important;border-color:#68c6d8!important;
+}
+[data-testid="stSidebar"] [data-testid="stLinkButton"] a:hover *,
+[data-testid="stSidebar"] [data-testid="stLinkButton"] button:hover *,
+[data-testid="stSidebar"] [data-testid="stLinkButton"] a:focus-visible * {color:#0c3854!important;fill:#0c3854!important}
+.ve-tech-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:13px;margin:16px 0 25px}
+.ve-tech-card{background:#fff;border:1px solid #dbe5ed;border-radius:14px;padding:17px;min-height:130px;box-shadow:0 3px 12px #15364a0b}
+.ve-tech-icon{font-size:1.65rem;margin-bottom:8px;line-height:1.3}
+.ve-tech-name{font-weight:800;font-size:1.05rem;color:#103c5c}
+.ve-tech-role{font-size:.82rem;color:#526a7d;margin-top:6px;line-height:1.45}
+.ve-flow{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:9px;margin:15px 0 23px}
+.ve-flow-node{background:#fff;border:1px solid #a9c8d9;border-radius:13px;padding:14px 16px;min-width:145px;text-align:center;color:#123b59;font-weight:800}
+.ve-flow-node small{display:block;color:#526a7d;font-weight:500;margin-top:5px;font-size:.74rem}
+.ve-flow-arrow{color:#16876b;font-weight:900;font-size:1.5rem}
+@media(max-width:600px){.ve-flow-arrow{transform:rotate(90deg)}}
+
+/* Exportación directa, sin menús desplegables ni barra flotante. */
+[data-testid="stDownloadButton"] button {background:#173d5b!important;color:#fff!important;border:1px solid #173d5b!important;border-radius:10px!important}
+[data-testid="stDownloadButton"] button * {color:#fff!important}
+[data-testid="stDownloadButton"] button:hover, [data-testid="stDownloadButton"] button:focus, [data-testid="stDownloadButton"] button:active {background:#eaf4fa!important;color:#173d5b!important;border-color:#173d5b!important}
+[data-testid="stDownloadButton"] button:hover *, [data-testid="stDownloadButton"] button:focus *, [data-testid="stDownloadButton"] button:active * {color:#173d5b!important}
+.ve-dashboard-foot {font-size:.7rem!important;color:#78899a!important;text-align:center;margin:20px 0 0}
 </style>""", unsafe_allow_html=True)
 
 def find_logo():
@@ -276,7 +311,13 @@ HOUSE_SVG = """<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 500 260' rol
 <path d='M214 220 L275 220 L307 249 L170 249 Z' fill='#9bb6bd' opacity='.55'/>
 <path d='M103 220 V145 M236 65 V220 M401 141 V220' stroke='#f7faf9' stroke-width='4' opacity='.65'/>
 </svg>"""
-illustration = base64.b64encode(HOUSE_SVG.encode()).decode()
+foto_vivienda = ROOT / "vivienda_esperanza_fachada.png"
+if foto_vivienda.is_file():
+    illustration = base64.b64encode(foto_vivienda.read_bytes()).decode()
+    illustration_src = f"data:image/png;base64,{illustration}"
+else:
+    illustration = base64.b64encode(HOUSE_SVG.encode()).decode()
+    illustration_src = f"data:image/svg+xml;base64,{illustration}"
 # La identidad institucional queda fija sobre el menú lateral; la cabecera de
 # contenido se reserva para el título del proyecto y la ilustración de vivienda.
 st.markdown(f"""<section class='ve-hero'>
@@ -286,18 +327,17 @@ st.markdown(f"""<section class='ve-hero'>
     <p class='ve-hero-lead'>Dashboard de gestión, recuperación y valorización de materiales</p>
     <div class='ve-hero-tags'><span>Economía circular</span><span>Seguimiento técnico</span><span>Evaluación económica</span></div>
   </div>
-  <img class='ve-house' src='data:image/svg+xml;base64,{illustration}' alt='Ilustración de vivienda con paneles, cubierta, puertas y ventanas'/>
+  <img class='ve-house' src='{illustration_src}' alt='Ilustración de vivienda con paneles, cubierta, puertas y ventanas'/>
 </section>""", unsafe_allow_html=True)
 
 PAGINAS = [
     ("📊", "Dashboard"),
-    ("🧱", "Centros de materiales"),
-    ("📋", "Inventario y compras"),
     ("🧾", "Presupuesto y APU"),
+    ("📋", "Planilla de materiales valorizables"),
+    ("🧱", "Centros de materiales"),
     ("💰", "Costos y valorización"),
     ("🤝", "Valor agregado"),
-    ("📐", "Paneles OSB"),
-    ("🗂️", "Reportes e historial"),
+    ("💻", "Software utilizado"),
 ]
 if "pagina_actual" not in st.session_state:
     st.session_state.pagina_actual = "📊 Dashboard"
@@ -372,25 +412,93 @@ presupuesto_df = numeric_frame(presupuesto_df, ["cantidad", "valor_unitario_clp"
 apu_df = numeric_frame(apu_df, ["cantidad_recurso", "precio_unitario_clp", "valor_total_clp"])
 total_presupuesto = float(presupuesto_df["valor_total_clp"].sum()) if "valor_total_clp" in presupuesto_df.columns else 0.0
 
-# Curvas reconstruidas: porcentajes acumulados, no registros históricos.
+# Curvas CPTP/CPTR reconstruidas; CRTR se calcula por separado.
 fechas = pd.to_datetime(["2026-10-05","2026-10-11","2026-10-18","2026-10-25","2026-11-01","2026-11-08","2026-11-15","2026-11-22","2026-11-29","2026-12-06","2026-12-09","2026-12-10"])
 curva_obra = pd.DataFrame({"Fecha": fechas, "CPTP": [0,5,13,25,39,53,67,79,89,97,99,100], "CPTR": [0,2,6,17,31,46,61,75,88,97,100,100]})
 for serie in ["CPTP", "CPTR"]:
     curva_obra[serie] = curva_obra[serie] * total_presupuesto / 100
-pendientes = int(presupuesto_df.get("estado_cantidad", pd.Series(dtype=str)).fillna("").str.contains("Pendiente",case=False).sum())
+
+# Mano de obra voluntaria: costo económico presupuestado, no desembolso.
+mano_voluntaria = 0.0
+if not apu_df.empty and not presupuesto_df.empty:
+    recursos_mo = apu_df.loc[apu_df["tipo_recurso"].eq("Mano de obra")].merge(
+        presupuesto_df[["id", "cantidad"]], left_on="partida_id", right_on="id")
+    mano_voluntaria = float((recursos_mo["valor_total_clp"] * recursos_mo["cantidad"]).sum())
+base_sin_mano = max(0.0, total_presupuesto - mano_voluntaria)
+
+# Registros efectivos opcionales. No se inventan desembolsos ni fechas.
+registros_crtr, ok_registros_crtr = safe_fetch("costos_reales_obra")
+if ok_registros_crtr and not registros_crtr.empty:
+    registros_crtr = numeric_frame(registros_crtr, ["monto_clp"])
+
 def mostrar_curva_obra():
-    st.subheader("Curva S de construcción · CPTP y CPTR")
-    st.caption("Reconstrucción ilustrativa retrospectiva; no es línea base aprobada ni avance medido. Costos directos netos del presupuesto registrado. No representa costo real pagado.")
+    st.subheader("Curva S de construcción · CPTP, CPTR y CRTR")
     if total_presupuesto <= 0:
         st.info("Carga el presupuesto para valorizar las curvas.")
         return
-    datos = curva_obra.melt("Fecha", var_name="Serie", value_name="CLP")
-    graf = alt.Chart(datos).mark_line(point=True).encode(x=alt.X("Fecha:T",title="Fecha"), y=alt.Y("CLP:Q",title="CLP acumulados"), color=alt.Color("Serie:N",scale=alt.Scale(domain=["CPTP","CPTR"],range=["#1763a1","#16876b"])), tooltip=["Fecha:T","Serie:N",alt.Tooltip("CLP:Q",format=",.0f")]).properties(height=330).configure(background="white").configure_axis(labelColor="#111111",titleColor="#111111").configure_legend(labelColor="#111111",titleColor="#111111")
+    curva = curva_obra.copy()
+    # Si existen desembolsos registrados, CRTR es el acumulado real por fecha.
+    # Si no, se muestra una estimación diferenciada y expresamente identificada.
+    hay_reales = ok_registros_crtr and not registros_crtr.empty
+    if hay_reales:
+        movimientos_crtr = registros_crtr.copy()
+        movimientos_crtr["Fecha"] = pd.to_datetime(movimientos_crtr["fecha"], errors="coerce").dt.normalize()
+        movimientos_crtr = movimientos_crtr.dropna(subset=["Fecha"])
+        diario = movimientos_crtr.groupby("Fecha")["monto_clp"].sum().sort_index().cumsum()
+        curva["CRTR"] = [float(diario.loc[diario.index <= f].iloc[-1]) if (diario.index <= f).any() else 0.0 for f in curva["Fecha"]]
+        nombre_crtr = "CRTR registrado"
+    else:
+        curva["CRTR"] = (curva["CPTR"] / total_presupuesto) * base_sin_mano
+        nombre_crtr = "CRTR referencial"
+    datos = curva.melt("Fecha", var_name="Serie", value_name="CLP")
+    datos["Serie"] = datos["Serie"].replace({"CRTR": nombre_crtr})
+    graf = alt.Chart(datos).mark_line(point=True).encode(
+        x=alt.X("Fecha:T", title="Fecha"), y=alt.Y("CLP:Q", title="CLP acumulados"),
+        color=alt.Color("Serie:N", scale=alt.Scale(
+            domain=["CPTP", "CPTR", nombre_crtr], range=["#1763a1", "#16876b", "#d17a29"])),
+        tooltip=["Fecha:T", "Serie:N", alt.Tooltip("CLP:Q", format=",.0f")]
+    ).properties(height=330).configure(background="white").configure_axis(
+        labelColor="#111111", titleColor="#111111").configure_legend(labelColor="#111111", titleColor="#111111")
     st.altair_chart(graf, use_container_width=True, theme=None)
-    excel_download(curva_obra,"curva_s_estimada.xlsx","Descargar curva S estimada")
+    st.download_button("⬇ Exportar curva S", data=graf.to_html(),
+                       file_name="curva_s_vivienda_esperanza.html", mime="text/html",
+                       key="descargar_curva_s")
+    if hay_reales:
+        st.caption("CRTR: desembolsos acumulados registrados. CPTP y CPTR: reconstrucción ilustrativa; no representan una línea base aprobada ni avance certificado.")
+    else:
+        st.caption("CRTR referencial = CPTR proporcional al presupuesto, excluyendo mano de obra voluntaria (" + money(mano_voluntaria) + "). No equivale a pagos comprobados. CPTP y CPTR son reconstrucciones ilustrativas.")
+    with st.expander("Registrar desembolsos reales para la curva CRTR", expanded=False):
+        if not ok_registros_crtr:
+            st.info("Para guardar desembolsos entre sesiones, crea la tabla costos_reales_obra con el SQL adjunto. Hasta entonces se mantiene la curva referencial.")
+        else:
+            if not registros_crtr.empty:
+                st.dataframe(registros_crtr, use_container_width=True, hide_index=True)
+                excel_download(registros_crtr, "costos_reales_obra.xlsx", "⬇ Descargar planilla de costos")
+            if st.session_state.get("admin", False):
+                with st.form("registrar_costo_real"):
+                    f = st.date_input("Fecha del desembolso", value=date.today())
+                    concepto = st.text_input("Concepto / comprobante")
+                    monto = st.number_input("Monto desembolsado (CLP)", min_value=0.0, step=1000.0)
+                    respaldo = st.text_input("Referencia de respaldo (factura, boleta u otro)")
+                    guardar = st.form_submit_button("Guardar desembolso")
+                if guardar:
+                    if not concepto.strip() or monto <= 0:
+                        st.error("Indica concepto y monto positivo.")
+                    else:
+                        try:
+                            db.table("costos_reales_obra").insert({"fecha": f.isoformat(),
+                                "concepto": concepto.strip(), "monto_clp": monto,
+                                "respaldo": respaldo.strip()}).execute()
+                            st.success("Desembolso registrado.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"No fue posible guardar: {exc}")
+            else:
+                st.caption("Inicia sesión como administrador para registrar costos efectivos.")
 
 movimientos, ok_movimientos = safe_fetch("movimientos_valorizacion")
 inventario, ok_inventario = safe_fetch("inventario_reuso")
+auditorias_df, ok_auditorias = safe_fetch("auditorias_materiales")
 if not ok_movimientos:
     st.warning("Falta ejecutar migracion_supabase.sql para habilitar movimientos_valorizacion.")
 if not ok_inventario:
@@ -494,7 +602,7 @@ if pagina == "📊 Dashboard":
             g=d.groupby("cat").CLP.sum()
             seg=[(n,float(g.get(n,0)),c) for n,c in [("Materiales","#1763a1"),("Mano de obra","#16876b"),("Maquinaria y herramientas","#e0a32b")]]
         tarjeta("Valor total de la obra",money(presupuesto_obra),seg,"Costo directo neto estimado")
-        if seg and abs(sum(v for _,v,_ in seg)-presupuesto_obra)>10: st.warning("APU no conciliado con presupuesto.")
+
     with k2:
         tarjeta("Material comprado",money(compra) if not balance.empty else "—",[("Material instalado",instalado,"#1763a1"),("Excedente",excedente,"#e0a32b")] if not balance.empty else [],"Materiales analizados",f"{instalado/compra*100:.1f}%" if compra else "—")
     with k3:
@@ -504,16 +612,73 @@ if pagina == "📊 Dashboard":
         recuperable=retorno+valor_reuso
         tarjeta("Valor potencial de reutilización",money(recuperable) if clasificado else "—",[("Devolución a bodega",retorno,"#1763a1"),("Retazos valorizables",valor_reuso,"#16876b"),("Saldo no recuperado",max(0,excedente-recuperable),"#e0a32b")] if clasificado else [],"Respecto del valor del excedente",f"{recuperable/excedente*100:.1f}%" if clasificado and excedente else "—")
     st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
-    st.caption("Valores estimados; compras, cortes, retornos y precios de reuso por validar. El saldo no recuperado incluye pérdida de valor comercial y residuos. El retiro inicial se registra una sola vez en este indicador.")
-    if not balance.empty:
-        with st.expander("Detalle del balance y destino de materiales"):
-            cols=["codigo","material","unidad","formato","Instalado","Envases","Adquirido","Excedente","CLP adquirido","CLP instalado"]
-            if clasificado: cols += ["Retorno","Retazo reutilizable","Residuo","Valor retorno","Valor reuso"]
-            st.dataframe(balance[cols],hide_index=True,use_container_width=True)
-            excel_download(balance,"balance_materiales.xlsx","Descargar balance")
-    if ok_retiros:
-        with st.expander("Registro de retiros"):
-            st.dataframe(retiros,hide_index=True,use_container_width=True)
+
+    # Sankey por etapa constructiva, sin alterar las cifras de los indicadores.
+    # Todos los enlaces se expresan en CLP al precio base del material.
+    st.markdown("### Flujo de materiales · Distribución por etapa")
+    if not balance.empty and compra > 0:
+        import unicodedata
+        def normalizar(texto):
+            return "".join(c for c in unicodedata.normalize("NFD", str(texto).lower())
+                           if unicodedata.category(c) != "Mn")
+        def etapa_material(fila):
+            texto = normalizar(" ".join(str(fila.get(c, "")) for c in
+                                     ("material", "descripcion", "formato", "codigo")))
+            instalaciones = ("cable", "electri", "enchufe", "interruptor", "tuber", "caneria",
+                             "valvula", "sanitari", "grifer", "alcantarill", "ppr", "pvc",
+                             "conduit", "ducto", "luminaria", "agua potable", "gasfiter")
+            terminaciones = ("piso flotante", "pavimento", "ceramica", "porcelanato", "vinil",
+                             "guardapolvo", "moldura", "pintura", "barniz", "esmalte", "sellador",
+                             "yeso carton", "volcanita", "cielo", "revestimiento", "puerta",
+                             "ventana", "aislacion", "lana mineral", "membrana", "adhesivo")
+            if any(p in texto for p in instalaciones): return "Instalaciones"
+            if any(p in texto for p in terminaciones): return "Terminaciones"
+            return "Obra gruesa"  # Clasificación preliminar cuando no hay etapa explícita.
+
+        etapas = ["Obra gruesa", "Terminaciones", "Instalaciones"]
+        paleta = {"Obra gruesa": "#1763a1", "Terminaciones": "#16876b",
+                  "Instalaciones": "#9a6cc5"}
+        detalle = balance.copy()
+        detalle["Etapa de flujo"] = detalle.apply(etapa_material, axis=1)
+        nombres = ["Material adquirido"] + etapas + ["Material instalado", "Excedente",
+                   "Retorno a bodega", "Retazos reutilizables", "Residuo / saldo"]
+        idx = {nombre: i for i, nombre in enumerate(nombres)}
+        origen, destino, valores, colores = [], [], [], []
+        def flujo(a, b, monto, color):
+            if float(monto) > 0.000001:
+                origen.append(idx[a]); destino.append(idx[b]); valores.append(float(monto)); colores.append(color)
+        for etapa in etapas:
+            parte = detalle[detalle["Etapa de flujo"] == etapa]
+            adquirido_etapa = float(parte["CLP adquirido"].sum())
+            instalado_etapa = float(parte["CLP instalado"].sum())
+            excedente_etapa = float((parte["CLP adquirido"] - parte["CLP instalado"]).sum())
+            tono = paleta[etapa]
+            flujo("Material adquirido", etapa, adquirido_etapa, f"rgba({int(tono[1:3],16)},{int(tono[3:5],16)},{int(tono[5:7],16)},0.60)")
+            flujo(etapa, "Material instalado", instalado_etapa, f"rgba({int(tono[1:3],16)},{int(tono[3:5],16)},{int(tono[5:7],16)},0.53)")
+            flujo(etapa, "Excedente", excedente_etapa, f"rgba({int(tono[1:3],16)},{int(tono[3:5],16)},{int(tono[5:7],16)},0.47)")
+        if clasificado:
+            flujo("Excedente", "Retorno a bodega", retorno, "rgba(23,99,161,.60)")
+            flujo("Excedente", "Retazos reutilizables", reuso, "rgba(22,135,107,.60)")
+            flujo("Excedente", "Residuo / saldo", descarte, "rgba(224,119,99,.55)")
+        fig_flujo = go.Figure(go.Sankey(
+            arrangement="snap",
+            node=dict(pad=24, thickness=20, label=nombres,
+                      color=["#123b59", "#1763a1", "#16876b", "#9a6cc5",
+                             "#1763a1", "#e0a32b", "#297aa8", "#16876b", "#e07763"]),
+            link=dict(source=origen, target=destino, value=valores, color=colores,
+                      hovertemplate="%{source.label} → %{target.label}: $%{value:,.0f}<extra></extra>")))
+        fig_flujo.update_layout(height=440, margin=dict(l=10,r=10,t=12,b=12),
+                                font=dict(family="Arial",size=12,color="#163b57"),
+                                paper_bgcolor="white", plot_bgcolor="white")
+        st.plotly_chart(fig_flujo, width="stretch", config={"displayModeBar":False})
+        st.download_button("⬇ Exportar flujo de materiales",
+                           data=fig_flujo.to_html(include_plotlyjs=True, full_html=True),
+                           file_name="flujo_materiales_vivienda_esperanza.html", mime="text/html",
+                           key="descargar_flujo")
+        st.caption("Agrupación preliminar por descripción del material; verificar partidas ambiguas. "
+                   "El flujo expresa valor CLP, no mezcla unidades físicas.")
+    else:
+        st.markdown("<div class='ve-empty-chart'>Sin registros de materiales para representar el flujo.</div>",unsafe_allow_html=True)
     if st.session_state.get("admin",False) and ok_destinos and not destinos.empty:
         with st.expander("Editar escenario de reutilización"):
             edit=st.data_editor(destinos[["id","codigo","material","fraccion_reutilizable","factor_precio_reuso","fraccion_bodega"]],disabled=["id","codigo","material"],column_config={c:st.column_config.NumberColumn(min_value=0.,max_value=1.,step=.05) for c in ["fraccion_reutilizable","factor_precio_reuso","fraccion_bodega"]},hide_index=True,key="destinos_v9")
@@ -524,34 +689,104 @@ if pagina == "📊 Dashboard":
                     st.rerun()
                 except Exception as exc: st.error(str(exc))
     mostrar_curva_obra()
-    grafana_url = setting("grafana", "dashboard_url")
-    if grafana_url.startswith("https://"):
-        st.link_button("Abrir gráficos en Grafana", grafana_url)
+    st.markdown("<p class='ve-dashboard-foot'>Indicadores calculados con los antecedentes y valores informados para el proyecto Vivienda Esperanza.</p>", unsafe_allow_html=True)
 
 if pagina == "🧱 Centros de materiales":
-    st.subheader("🧱 Centros de materiales y rutas de gestión")
-    st.caption("Clasificación preliminar para preparar el levantamiento por sectores, muros y partidas. La valorización depende de estado, segregación, gestor y destino verificable.")
-    categorias = [
-        ("Madera maciza y pino estructural", "Reutilización o reciclaje condicionado", "Separar piezas sanas, registrar dimensiones, tratamiento y destino."),
-        ("OSB y tableros derivados", "Reutilización condicionada", "Identificar recortes útiles; no asumir reciclabilidad ni valor de venta."),
-        ("Hormigón, ladrillos y escombros", "Reciclaje de áridos condicionado", "Segregar material limpio y verificar aceptación del gestor."),
-        ("Metales", "Recuperación potencial", "Clasificar por tipo y medir masa; cotizar gestor autorizado."),
-        ("Vidrio", "Solo si existe material", "No registrar vidrio sin evidencia de generación o compra."),
-        ("Yeso-cartón", "Gestión diferenciada", "Separar del escombro; reciclaje sujeto a condiciones del receptor."),
-        ("Plásticos y embalajes", "Reciclaje condicionado", "Separar por polímero y limpieza; comprobar recepción."),
-        ("Pinturas, adhesivos y envases contaminados", "Evaluación especial", "No declarar reciclable sin identificar composición y condiciones de manejo."),
-    ]
-    for name, status, desc in categorias:
-        with st.expander(f"{name} · {status}"):
-            st.write(desc)
-            sub = inventario[inventario["material"].astype(str).str.contains(name.split()[0],case=False,na=False)] if not inventario.empty and "material" in inventario else pd.DataFrame()
-            st.caption(f"Registros preliminares asociados por coincidencia de nombre: {len(sub)}. La asociación definitiva será por código de material/partida.")
-    st.markdown("#### Ubicación física de materiales")
-    st.info("Próxima etapa: cargar el plano definitivo y asignar códigos a muros (M-01), paneles (P-01), sectores y partidas. No se inventan ubicaciones ni cantidades.")
-    st.markdown("#### Metodología de seguimiento")
-    st.markdown("**Entrada:** compra/recepción → **Uso:** elemento o partida → **Salida:** merma o residuo → **Destino:** reuso, reciclaje o disposición → **Resultado:** costo y beneficio con respaldo.")
+    st.subheader("🧱 Centros de materiales · Auditoría y cubicación")
+    st.caption("Levantamiento físico por familia, con cálculos geométricos y lista de chequeo. Los resultados no modifican el presupuesto ni los indicadores hasta ser verificados.")
+    FICHAS = {
+        "Madera estructural": ("m³", "Volumen = cantidad × largo × ancho de sección × alto de sección. Para piezas lineales también se informan metros lineales."),
+        "OSB y tableros": ("m²", "Superficie = cantidad × ancho × largo × caras. Los vanos se calculan separadamente y no se suman dos veces."),
+        "Piso flotante": ("m²", "Superficie de cobertura = cajas × piezas por caja × ancho × largo. Excedente = cobertura − superficie instalada."),
+        "Yeso-cartón": ("m²", "Superficie = placas × ancho × largo; recortes y vanos se descuentan según medición."),
+        "Perfiles metálicos": ("m lineal", "Longitud = cantidad × largo unitario."),
+        "Plásticos y embalajes": ("kg", "La cantidad se determina por pesaje, no por estimación de volumen."),
+        "Áridos y escombros": ("m³", "Volumen geométrico = largo × ancho × altura; no equivale a masa sin densidad comprobada."),
+        "Otros materiales": ("un", "Conteo de unidades auditadas y clasificación del destino."),
+    }
+    familia_centro = st.selectbox("Familia / calculadora", list(FICHAS), key="centro_familia")
+    unidad_centro, formula_centro = FICHAS[familia_centro]
+    st.info(formula_centro)
+    c1,c2,c3 = st.columns(3)
+    fecha_centro = c1.date_input("Fecha real de inspección", value=date.today(), key="centro_fecha")
+    sector_centro = c2.text_input("Sector o elemento", placeholder="Ej.: P-01, muro norte", key="centro_sector")
+    material_centro = c3.text_input("Material auditado", value={"Madera estructural":"Pino estructural", "OSB y tableros":"OSB 12,5 mm", "Piso flotante":"Piso flotante", "Yeso-cartón":"Placa yeso-cartón"}.get(familia_centro, familia_centro), key="centro_material")
+    a,b,c,d = st.columns(4)
+    n_centro = a.number_input("Cantidad de piezas / cajas", min_value=0, value=54 if familia_centro=="OSB y tableros" else 0, step=1, key="centro_n")
+    largo_centro = b.number_input("Largo unitario (m)", min_value=0.0, value=2.44 if familia_centro=="OSB y tableros" else 0.0, step=0.01, key="centro_largo")
+    ancho_centro = c.number_input("Ancho unitario (m)", min_value=0.0, value=1.22 if familia_centro=="OSB y tableros" else 0.0, step=0.01, key="centro_ancho")
+    espesor_centro = d.number_input("Espesor / alto sección (mm)", min_value=0.0, value=12.5 if familia_centro=="OSB y tableros" else 0.0, step=0.5, key="centro_espesor")
+    cantidad_calculada = 0.0
+    extra_centro = {}
+    if familia_centro == "Madera estructural":
+        cantidad_calculada = n_centro*largo_centro*ancho_centro*(espesor_centro/1000)
+        st.caption(f"Longitud total: {n_centro*largo_centro:.2f} m lineales. El ancho de sección se ingresa en metros y el alto en milímetros.")
+    elif familia_centro == "OSB y tableros":
+        a,b,c,d = st.columns(4)
+        vanos = a.number_input("Vanos", min_value=0, value=6, step=1, key="centro_vanos")
+        ancho_vano = b.number_input("Ancho vano (m)", min_value=0.0, value=1.0, key="centro_vano_ancho")
+        alto_vano = c.number_input("Alto vano (m)", min_value=0.0, value=1.0, key="centro_vano_alto")
+        caras = d.selectbox("Caras de OSB", [1,2], key="centro_caras")
+        cantidad_calculada = n_centro*largo_centro*ancho_centro*caras
+        recortes = vanos*ancho_vano*alto_vano*caras
+        extra_centro = {"area_recortes_m2":recortes,"volumen_recortes_m3":recortes*espesor_centro/1000,"caras":caras}
+        if recortes > cantidad_calculada: st.error("Los vanos superan la superficie nominal; revisa las dimensiones.")
+        a,b,c = st.columns(3)
+        a.metric("Superficie OSB nominal",f"{cantidad_calculada:.2f} m²")
+        b.metric("Recortes geométricos",f"{recortes:.2f} m²")
+        c.metric("Volumen recortes",f"{extra_centro['volumen_recortes_m3']:.4f} m³")
+        st.caption("El recorte geométrico no acredita recuperación. No sumar al retiro global si ya fue contabilizado.")
+    elif familia_centro == "Piso flotante":
+        piezas_caja = st.number_input("Piezas por caja",min_value=1,value=1,step=1,key="centro_piezas_caja")
+        cantidad_calculada = n_centro*piezas_caja*largo_centro*ancho_centro
+    elif familia_centro == "Yeso-cartón":
+        cantidad_calculada = n_centro*largo_centro*ancho_centro
+    elif familia_centro == "Perfiles metálicos":
+        cantidad_calculada = n_centro*largo_centro
+    elif familia_centro == "Áridos y escombros":
+        cantidad_calculada = largo_centro*ancho_centro*(espesor_centro/1000)
+        st.caption("En áridos, el espesor/altura se ingresa en milímetros. La cantidad de piezas no interviene.")
+    elif familia_centro == "Plásticos y embalajes":
+        cantidad_calculada = st.number_input("Masa pesada (kg)",min_value=0.0,value=0.0,step=0.1,key="centro_masa")
+    else:
+        cantidad_calculada = float(n_centro)
+    if familia_centro != "OSB y tableros": st.metric("Cantidad calculada",f"{cantidad_calculada:.3f} {unidad_centro}")
+    instalado_centro = st.number_input(f"Cantidad instalada / utilizada ({unidad_centro})",min_value=0.0,value=0.0,step=0.1,key="centro_instalado")
+    excedente_centro = max(0.0,cantidad_calculada-instalado_centro)
+    st.metric("Excedente geométrico / físico",f"{excedente_centro:.3f} {unidad_centro}")
+    if instalado_centro > cantidad_calculada: st.error("La cantidad utilizada supera la cantidad calculada.")
+    st.markdown("#### Lista de chequeo de auditoría")
+    checks_centro = [st.checkbox(t,key=f"centro_check_{i}") for i,t in enumerate(["Material identificado y clasificado", "Dimensiones o pesaje verificados", "Estado físico inspeccionado", "Destino de reutilización o gestión definido", "Fotografía o respaldo disponible"])]
+    responsable_centro = st.text_input("Responsable de la inspección",key="centro_responsable")
+    evidencia_centro = st.text_input("Referencia de evidencia (enlace o código)",key="centro_evidencia")
+    observaciones_centro = st.text_area("Observaciones",key="centro_observaciones")
+    estado_centro = st.selectbox("Estado de la medición",["Estimado","Medido en terreno","Verificado documentalmente"],key="centro_estado")
+    st.caption("Guardar crea una auditoría histórica independiente. No inserta automáticamente un movimiento económico ni duplica el inventario de valorización.")
+    if st.button("💾 Guardar auditoría en Supabase",disabled=not st.session_state.get("admin",False),key="guardar_centro"):
+        if not ok_auditorias:
+            st.error("Primero ejecuta migracion_auditoria_materiales.sql en Supabase.")
+        elif not material_centro.strip() or not sector_centro.strip() or not responsable_centro.strip():
+            st.error("Completa material, sector y responsable.")
+        elif instalado_centro > cantidad_calculada:
+            st.error("La cantidad utilizada no puede superar la calculada.")
+        elif estado_centro == "Verificado documentalmente" and (not all(checks_centro) or not evidencia_centro.strip()):
+            st.error("La verificación documental exige todos los chequeos y evidencia.")
+        else:
+            try:
+                db.table("auditorias_materiales").insert({"fecha_medicion":fecha_centro.isoformat(),"familia":familia_centro,"material":material_centro.strip(),"sector":sector_centro.strip(),"unidad":unidad_centro,"cantidad_auditada":round(cantidad_calculada,5),"cantidad_instalada":round(instalado_centro,5),"cantidad_excedente":round(excedente_centro,5),"responsable":responsable_centro.strip(),"estado":estado_centro,"evidencia":evidencia_centro.strip(),"observaciones":observaciones_centro,"checklist":dict(zip(["identificacion","dimension","estado_fisico","destino","evidencia"],checks_centro)),"parametros":{"cantidad_piezas":n_centro,"largo_m":largo_centro,"ancho_m":ancho_centro,"espesor_mm":espesor_centro,**extra_centro}}).execute()
+                st.success("Auditoría registrada. Se conserva la trazabilidad sin modificar los relojes.")
+                st.rerun()
+            except Exception as exc: st.error(f"No se pudo guardar la auditoría: {exc}")
+    if not st.session_state.get("admin",False): st.info("Para guardar auditorías, inicia sesión como administrador.")
+    st.markdown("#### Historial de auditorías")
+    if ok_auditorias:
+        if auditorias_df.empty: st.caption("Todavía no existen auditorías guardadas.")
+        else:
+            st.dataframe(auditorias_df,hide_index=True,use_container_width=True)
+            excel_download(auditorias_df,"auditorias_materiales.xlsx","⬇️ Descargar auditorías")
+    else: st.caption("El historial estará disponible después de ejecutar la migración SQL.")
 
-if pagina == "📋 Inventario y compras":
+if pagina == "📋 Planilla de materiales valorizables":
     st.subheader("📋 Planilla de materiales valorizables")
     st.caption("Edición en cuadrícula similar a Excel. Una fila corresponde a un material en una fecha de medición. El precio es referencial y no implica beneficio realizado.")
     if not ok_inventario:
@@ -736,32 +971,6 @@ if pagina == "💰 Costos y valorización":
         else:
             st.info("Para registrar gastos y beneficios debes iniciar sesión como administrador.")
 
-if pagina == "📐 Paneles OSB":
-    st.subheader("Conversor de paneles prefabricados OSB")
-    c1, c2, c3, c4 = st.columns(4)
-    panels = c1.number_input("Paneles", min_value=0, value=54, step=1)
-    width = c2.number_input("Ancho panel (m)", min_value=0.01, value=1.22, step=0.01)
-    height = c3.number_input("Alto panel (m)", min_value=0.01, value=2.44, step=0.01)
-    thickness = c4.number_input("Espesor OSB (mm)", min_value=0.1, value=12.5, step=0.5)
-    c1, c2, c3, c4 = st.columns(4)
-    openings = c1.number_input("Vanos", min_value=0, value=6, step=1)
-    open_width = c2.number_input("Ancho vano (m)", min_value=0.0, value=1.0, step=0.05)
-    open_height = c3.number_input("Alto vano (m)", min_value=0.0, value=1.0, step=0.05)
-    faces = c4.selectbox("Caras OSB", [1, 2])
-    area = panels * width * height * faces
-    cut = openings * open_width * open_height * faces
-    if cut > area:
-        st.error("Los recortes exceden el área disponible. Revisa los datos.")
-    a, b, c, d = st.columns(4)
-    a.metric("Área OSB nominal", f"{area:,.2f} m²")
-    b.metric("Recorte nominal", f"{cut:,.2f} m²")
-    c.metric("Volumen OSB recortado", f"{cut*thickness/1000:,.4f} m³")
-    d.metric("Fracción recortada", f"{cut/area*100:.2f} %" if area else "—")
-    st.progress(min(cut/area, 1.0) if area else 0.0)
-    rec = st.number_input("Superficie de recortes realmente reutilizada (m²)", min_value=0.0, max_value=max(cut, 0.01), value=0.0, step=0.1)
-    st.metric("Reutilización de recortes", f"{rec/cut*100:.2f} %" if cut else "—")
-    st.info("Cálculo geométrico ilustrativo. No equivale a masa medida ni a valorización efectiva. Los recortes de ventanas informados fueron retirados como desecho. El pino 2×3 debe cubicarse por separado.")
-
 if pagina == "🧾 Presupuesto y APU":
     st.markdown("### Presupuesto de obra · Partidas y análisis de precios unitarios")
     st.caption("Presupuesto por partidas, con trazabilidad de recursos. Los importes son CLP y los totales se calculan como cantidad × valor unitario. La edición exige iniciar sesión como administrador.")
@@ -892,16 +1101,39 @@ if pagina == "🤝 Valor agregado":
         st.warning("Los aportes superan la base registrada. Revisa duplicidades y partidas pendientes.")
     st.caption("Simulación no guardada. No equivale a desembolso efectivo. Evitar contar el mismo material como donación y recuperación.")
 
-if pagina == "🗂️ Reportes e historial":
-    st.subheader("Historial y trazabilidad")
-    for label, data in [("Reportes originales", reportes), ("Residuos originales", residuos), ("Paneles originales", paneles)]:
-        with st.expander(label):
-            if data.empty:
-                st.info("Sin registros")
-            else:
-                st.dataframe(data, hide_index=True, use_container_width=True)
-                excel_download(data, label.lower().replace(" ", "_") + ".xlsx", "Exportar Excel")
-    st.caption("El historial actual conserva registros, pero la edición de una fila no crea aún una auditoría individual de versiones.")
+if pagina == "💻 Software utilizado":
+    st.subheader("💻 Software y arquitectura tecnológica")
+    st.markdown("Tecnologías empleadas para construir, visualizar y mantener el sistema de gestión de materiales y residuos de **Vivienda Esperanza**.")
+    tecnologias = [
+        ("🐍", "Python", "Lenguaje de programación y cálculos de cubicación, costos y valorización."),
+        ("🔴", "Streamlit", "Interfaz web, navegación, formularios, autenticación y publicación."),
+        ("⚡", "Supabase", "Servicio de base de datos y conexión con los registros del proyecto."),
+        ("🐘", "PostgreSQL / SQL", "Tablas, consultas, migraciones y persistencia de auditorías."),
+        ("🐼", "Pandas", "Tratamiento de tablas, balances de materiales y series de costos."),
+        ("📊", "Plotly", "Diagrama Sankey de flujos y destinos de materiales."),
+        ("📈", "Altair", "Gráficos de avance y curvas S CPTP, CPTR y CRTR."),
+        ("📗", "OpenPyXL", "Generación y descarga de planillas Excel desde Python."),
+        ("🔗", "GitHub", "Repositorio del código y control de versiones para despliegue."),
+    ]
+    fichas = "".join(
+        f"<article class='ve-tech-card'><div class='ve-tech-icon'>{icono}</div>"
+        f"<div class='ve-tech-name'>{escape(nombre)}</div>"
+        f"<div class='ve-tech-role'>{escape(funcion)}</div></article>"
+        for icono, nombre, funcion in tecnologias
+    )
+    st.markdown(f"<div class='ve-tech-grid'>{fichas}</div>", unsafe_allow_html=True)
+    st.markdown("### Esquema de funcionamiento")
+    st.markdown("""<div class='ve-flow'>
+      <div class='ve-flow-node'>👷 Registro en terreno<small>Auditorías y cubicaciones</small></div>
+      <div class='ve-flow-arrow'>→</div>
+      <div class='ve-flow-node'>🐍 Python + Streamlit<small>Validación y procesamiento</small></div>
+      <div class='ve-flow-arrow'>↔</div>
+      <div class='ve-flow-node'>⚡ Supabase / SQL<small>Almacenamiento persistente</small></div>
+      <div class='ve-flow-arrow'>→</div>
+      <div class='ve-flow-node'>📊 Dashboard<small>Relojes, Sankey, curva S y Excel</small></div>
+    </div>""", unsafe_allow_html=True)
+    st.markdown("**Publicación y mantenimiento:** el código se gestiona en GitHub y la aplicación se despliega en Streamlit Community Cloud. Las credenciales de Supabase se configuran mediante Streamlit Secrets; no se incluyen en el código fuente.")
+    st.caption("R y RStudio no forman parte de las dependencias identificadas en esta versión de la aplicación.")
 
 st.divider()
 st.caption("Vivienda Esperanza · Tablero de trabajo. Las cifras referenciales y simulaciones no sustituyen mediciones ni respaldos documentales. Identidad institucional sujeta a autorización.")

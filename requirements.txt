@@ -1,4 +1,6 @@
-streamlit>=1.43,<2
+﻿streamlit>=1.43,<2
 pandas>=2.0,<3
 supabase>=2.0,<3
 openpyxl>=3.1,<4
+altair>=5,<7
+plotly>=5.20,<7
