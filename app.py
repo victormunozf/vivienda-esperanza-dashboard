@@ -226,6 +226,18 @@ div.stButton>button[kind="primary"],div.stDownloadButton>button[kind="primary"] 
 @media(max-width:900px){.ve-gauge-v4{min-height:225px}.ve-gauge-v4 .ve-gauge-ring{width:90px;height:90px}.ve-gauge-v4 .ve-gauge-inner{width:67px;height:67px}}
 
 
+/* Contraste claro en tablas: tema y variables del grid de Streamlit. */
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] {
+  --gdg-bg-cell: #ffffff;
+  --gdg-bg-cell-medium: #f3f6fa;
+  --gdg-bg-header: #eaf1f6;
+  --gdg-bg-header-has-focus: #dceaf2;
+  --gdg-text-dark: #15283c;
+  --gdg-text-medium: #34485a;
+  --gdg-text-light: #526a7d;
+  --gdg-border-color: #dbe5ee;
+  color-scheme: light;
+}
 /* V5: tablas y editores claros, contraste sobrio; panel principal despejado. */
 [data-testid="stDataFrame"], [data-testid="stDataEditor"] {background:#fff!important;border-radius:12px;overflow:hidden;border:1px solid #dbe5ee}
 [data-testid="stDataFrame"] [role="grid"], [data-testid="stDataEditor"] [role="grid"] {background:#fff!important;color:#34485a!important}
