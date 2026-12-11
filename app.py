@@ -226,18 +226,6 @@ div.stButton>button[kind="primary"],div.stDownloadButton>button[kind="primary"] 
 @media(max-width:900px){.ve-gauge-v4{min-height:225px}.ve-gauge-v4 .ve-gauge-ring{width:90px;height:90px}.ve-gauge-v4 .ve-gauge-inner{width:67px;height:67px}}
 
 
-/* Contraste claro en tablas: tema y variables del grid de Streamlit. */
-[data-testid="stDataFrame"], [data-testid="stDataEditor"] {
-  --gdg-bg-cell: #ffffff;
-  --gdg-bg-cell-medium: #f3f6fa;
-  --gdg-bg-header: #eaf1f6;
-  --gdg-bg-header-has-focus: #dceaf2;
-  --gdg-text-dark: #15283c;
-  --gdg-text-medium: #34485a;
-  --gdg-text-light: #526a7d;
-  --gdg-border-color: #dbe5ee;
-  color-scheme: light;
-}
 /* V5: tablas y editores claros, contraste sobrio; panel principal despejado. */
 [data-testid="stDataFrame"], [data-testid="stDataEditor"] {background:#fff!important;border-radius:12px;overflow:hidden;border:1px solid #dbe5ee}
 [data-testid="stDataFrame"] [role="grid"], [data-testid="stDataEditor"] [role="grid"] {background:#fff!important;color:#34485a!important}
@@ -566,6 +554,18 @@ if pagina == "📊 Dashboard":
     formatos, ok_formatos = safe_fetch("formatos_materiales")
     destinos, ok_destinos = safe_fetch("destinos_excedentes")
     retiros, ok_retiros = safe_fetch("gestion_retiros")
+    # Fuente oficial de aportes: independiente de las estimaciones de formatos.
+    aportes_df, ok_aportes = safe_fetch("ve_costos_aportes_fuente")
+    resumen_aportes = {}
+    if ok_aportes and not aportes_df.empty and {"clasificacion", "monto_clp", "naturaleza"}.issubset(aportes_df.columns):
+        aportes_df["monto_clp"] = pd.to_numeric(aportes_df["monto_clp"], errors="coerce").fillna(0)
+        directos = aportes_df[aportes_df["naturaleza"].eq("Costo directo")].copy()
+        # Los retiros, la mano de obra y los servicios no se etiquetan como materiales.
+        excluir = r"mano de obra|escombro|retiro|extracci[oó]n|traslado|colaci[oó]n|trazado y niveles|moldaje de radier"
+        materiales_identificables = directos[~directos["concepto"].fillna("").str.contains(excluir, case=False, regex=True)].copy()
+        resumen_aportes = materiales_identificables.groupby("clasificacion")["monto_clp"].sum().to_dict()
+    else:
+        materiales_identificables = pd.DataFrame()
     balance = pd.DataFrame()
     compra = instalado = excedente = retorno = reuso = descarte = valor_reuso = 0.0
     if ok_formatos and not formatos.empty and not presupuesto_df.empty:
@@ -616,13 +616,36 @@ if pagina == "📊 Dashboard":
         tarjeta("Valor total de la obra",money(presupuesto_obra),seg,"Costo directo neto estimado")
 
     with k2:
-        tarjeta("Material comprado",money(compra) if not balance.empty else "—",[("Material instalado",instalado,"#1763a1"),("Excedente",excedente,"#e0a32b")] if not balance.empty else [],"Materiales analizados",f"{instalado/compra*100:.1f}%" if compra else "—")
+        if resumen_aportes:
+            categorias = [
+                ("Compras Duoc UC", "Compra Duoc UC", "#1763a1"),
+                ("Donaciones", "Donación valorizada", "#16876b"),
+                ("Aportes municipales", "Aporte municipal valorizado", "#a97832"),
+                ("Por verificar", "Por verificar", "#8a8f98"),
+            ]
+            segmentos = [(nombre, float(resumen_aportes.get(clave, 0)), color)
+                         for nombre, clave, color in categorias]
+            monto_aportes = sum(v for _, v, _ in segmentos)
+            tarjeta("Materiales y partidas aportadas", money(monto_aportes), segmentos,
+                    "Fuente: aportes oficiales; excluye MO, retiros y GG. Algunas partidas pueden incluir servicios.",
+                    "Aportes")
+        else:
+            tarjeta("Materiales y partidas aportadas", "—", [],
+                    "Sin acceso a la tabla oficial de aportes; no se sustituyen por estimaciones.")
     with k3:
         seg=[("Costo de gestión",costo_desechos,"#e07763"),("Resto de referencia",max(0,presupuesto_obra-costo_desechos),"#e5ecf2")] if costo_desechos is not None else []
         tarjeta("Costo de residuos y gestión",money(costo_desechos) if costo_desechos is not None else "—",seg,"Respecto del costo total de la obra",f"{costo_desechos/presupuesto_obra*100:.2f}%" if costo_desechos is not None and presupuesto_obra else "—")
     with k4:
         recuperable=retorno+valor_reuso
         tarjeta("Valor potencial de reutilización",money(recuperable) if clasificado else "—",[("Devolución a bodega",retorno,"#1763a1"),("Retazos valorizables",valor_reuso,"#16876b"),("Saldo no recuperado",max(0,excedente-recuperable),"#e0a32b")] if clasificado else [],"Respecto del valor del excedente",f"{recuperable/excedente*100:.1f}%" if clasificado and excedente else "—")
+    with st.expander("Detalle del segundo reloj · compras, donaciones y aportes"):
+        st.caption("Clasificación preliminar por concepto. No equivale al total de materiales del presupuesto ni a gasto efectivo comprobado. No se suma al primer reloj.")
+        if not materiales_identificables.empty:
+            cols = [c for c in ["concepto", "clasificacion", "aportante", "naturaleza", "monto_clp", "observacion", "respaldo"] if c in materiales_identificables.columns]
+            st.dataframe(materiales_identificables[cols], use_container_width=True, hide_index=True)
+            st.caption("Las partidas mixtas y los registros 'Por verificar' requieren conciliación individual antes de considerarse exclusivamente materiales.")
+        else:
+            st.info("No se encontraron registros de aportes consultables. Revisar permisos RLS y conexión Supabase.")
     st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
 
     # Sankey por etapa constructiva, sin alterar las cifras de los indicadores.
