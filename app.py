@@ -234,13 +234,13 @@ div.stButton>button[kind="primary"],div.stDownloadButton>button[kind="primary"] 
 [data-testid="stDataFrame"] canvas, [data-testid="stDataEditor"] canvas {filter:none!important}
 [data-testid="stSidebar"] [data-testid="stSidebarContent"] {padding-top:0!important}
 .ve-sidebar-identity{margin-top:-8px!important}
-.ve-gauge-v4{height:auto;min-height:365px;box-sizing:border-box;gap:10px;padding:18px 14px 20px}
+.ve-gauge-v4{height:410px;min-height:410px;box-sizing:border-box;gap:10px;padding:18px 14px 20px}
 .ve-gauge-v4 .ve-gauge-caption{margin-top:auto;padding-top:8px;overflow-wrap:anywhere}
 .ve-gauge-v4 .ve-legend{width:100%;min-height:88px;line-height:1.55;overflow-wrap:anywhere}
 .ve-gauge-v4 .ve-gauge-value{overflow-wrap:anywhere;max-width:100%}
 .ve-gauge-v4 .ve-gauge-caption{min-height:34px}
 .ve-hero{margin-top:21px!important}
-@media(max-width:900px){.ve-gauge-v4{height:auto;min-height:365px}}
+@media(max-width:900px){.ve-gauge-v4{height:410px;min-height:410px}}
 
 /* Enlace de antecedentes: mismo contraste que navegación lateral. */
 [data-testid="stSidebar"] [data-testid="stLinkButton"] a,
@@ -337,6 +337,9 @@ PAGINAS = [
     ("🧱", "Centros de materiales"),
     ("💰", "Costos y valorización"),
     ("🤝", "Valor agregado"),
+    ("📐", "Modelo VFCI-VE"),
+    ("📈", "Evaluación VAN"),
+    ("🏷️", "Precios de residuos"),
     ("💻", "Software utilizado"),
 ]
 if "pagina_actual" not in st.session_state:
@@ -545,7 +548,32 @@ from contextlib import nullcontext
     nullcontext() for _ in range(6)
 ]
 
+# Indicadores financieros obtenidos de la vista SQL (corte 18-12-2026).
+def cargar_indicadores_financieros():
+    try:
+        rows = db.table("vfci_resultados").select("*").eq("codigo", "JL_20261218").limit(1).execute().data or []
+        if not rows:
+            return None, "No se encontró el escenario financiero en Supabase."
+        r = rows[0]
+        st.session_state["jl_ultimo_modelo"] = {
+            "bruto_interno": number(r.get("interno_bruto")),
+            "interno": number(r.get("interno_neto")),
+            "externo": number(r.get("externo_neto")),
+            "compartido": number(r.get("interno_neto")) + number(r.get("externo_neto")) - number(r.get("vfci_clp")),
+            "integral": number(r.get("vfci_clp")),
+            "detalle_externo": [],
+        }
+        st.session_state["jl_ultimo_vfci"] = number(r.get("vfci_clp"))
+        st.session_state["jl_tasa"] = number(r.get("tasa_descuento")) * 100
+        st.session_state["jl_anio"] = int(number(r.get("periodo_beneficio")) or 1)
+        st.session_state["jl_inversion"] = number(r.get("inversion_adicional_clp"))
+        st.session_state["jl_fuente"] = "supabase"
+        return r, None
+    except Exception as exc:
+        return None, f"No fue posible consultar vfci_resultados: {exc}"
+
 if pagina == "📊 Dashboard":
+    resultado_financiero, error_financiero = cargar_indicadores_financieros()
     st.markdown("### Vivienda Esperanza · Indicadores principales")
     total_compras = float(movimientos["costo_material_clp"].sum()) if not movimientos.empty else 0.0
     costo_desechos = costos
@@ -613,7 +641,9 @@ if pagina == "📊 Dashboard":
             d["cat"]=d.tipo_recurso.map({"Material":"Materiales","Mano de obra":"Mano de obra","Equipo":"Maquinaria y herramientas","Subcontrato":"Materiales","Otro":"Materiales"})
             g=d.groupby("cat").CLP.sum()
             seg=[(n,float(g.get(n,0)),c) for n,c in [("Materiales","#1763a1"),("Mano de obra","#16876b"),("Maquinaria y herramientas","#e0a32b")]]
-        tarjeta("Valor total de la obra",money(presupuesto_obra),seg,"Costo directo neto estimado")
+        tarjeta("Valor total de la obra",money(presupuesto_obra),seg,"Costo directo neto")
+        if st.button("🔎 Ver presupuesto y APU",key="gauge_obra",use_container_width=True):
+            st.session_state.pagina_actual="🧾 Presupuesto y APU"; st.rerun()
 
     with k2:
         if resumen_aportes:
@@ -629,23 +659,97 @@ if pagina == "📊 Dashboard":
             tarjeta("Materiales y partidas aportadas", money(monto_aportes), segmentos,
                     "Fuente: aportes oficiales; excluye MO, retiros y GG. Algunas partidas pueden incluir servicios.",
                     "Aportes")
+            if st.button("🔎 Ver aportes",key="gauge_aportes",use_container_width=True):
+                st.session_state.pagina_actual="🤝 Valor agregado"; st.rerun()
         else:
             tarjeta("Materiales y partidas aportadas", "—", [],
                     "Sin acceso a la tabla oficial de aportes; no se sustituyen por estimaciones.")
     with k3:
         seg=[("Costo de gestión",costo_desechos,"#e07763"),("Resto de referencia",max(0,presupuesto_obra-costo_desechos),"#e5ecf2")] if costo_desechos is not None else []
         tarjeta("Costo de residuos y gestión",money(costo_desechos) if costo_desechos is not None else "—",seg,"Respecto del costo total de la obra",f"{costo_desechos/presupuesto_obra*100:.2f}%" if costo_desechos is not None and presupuesto_obra else "—")
+        if st.button("🔎 Ver costos y movimientos",key="gauge_costos",use_container_width=True):
+            st.session_state.pagina_actual="💰 Costos y valorización"; st.rerun()
     with k4:
         recuperable=retorno+valor_reuso
         tarjeta("Valor potencial de reutilización",money(recuperable) if clasificado else "—",[("Devolución a bodega",retorno,"#1763a1"),("Retazos valorizables",valor_reuso,"#16876b"),("Saldo no recuperado",max(0,excedente-recuperable),"#e0a32b")] if clasificado else [],"Respecto del valor del excedente",f"{recuperable/excedente*100:.1f}%" if clasificado and excedente else "—")
-    with st.expander("Detalle del segundo reloj · compras, donaciones y aportes"):
-        st.caption("Clasificación preliminar por concepto. No equivale al total de materiales del presupuesto ni a gasto efectivo comprobado. No se suma al primer reloj.")
-        if not materiales_identificables.empty:
-            cols = [c for c in ["concepto", "clasificacion", "aportante", "naturaleza", "monto_clp", "observacion", "respaldo"] if c in materiales_identificables.columns]
-            st.dataframe(materiales_identificables[cols], use_container_width=True, hide_index=True)
-            st.caption("Las partidas mixtas y los registros 'Por verificar' requieren conciliación individual antes de considerarse exclusivamente materiales.")
-        else:
-            st.info("No se encontraron registros de aportes consultables. Revisar permisos RLS y conexión Supabase.")
+        if st.button("🔎 Abrir modelo circular",key="gauge_circular",use_container_width=True):
+            st.session_state.pagina_actual="📐 Modelo VFCI-VE"; st.rerun()
+    # Tarjetas financieras con gráficos Plotly y datos de la vista SQL.
+    st.markdown("### Evaluación económica circular · Vista resumida")
+    st.caption("Fecha de corte: " + (str(resultado_financiero.get("fecha_corte")) if resultado_financiero else "sin datos") + ". El VFCI-VE incorpora beneficios y costos de valorización; el VAN aplica descuento temporal.")
+    if error_financiero:
+        st.warning(error_financiero)
+    f1, f2 = st.columns(2, gap="medium")
+    with f1:
+        with st.container(border=True):
+            st.markdown("#### ♻️ Valor financiero circular integral · VFCI-VE")
+            if resultado_financiero is None:
+                st.metric("Beneficio circular neto", "—")
+            else:
+                st.metric("Beneficio circular neto", money(resultado_financiero["vfci_clp"]))
+                valores = [number(resultado_financiero["interno_neto"]), number(resultado_financiero["externo_neto"])]
+                compartido = number(resultado_financiero["interno_neto"]) + number(resultado_financiero["externo_neto"]) - number(resultado_financiero["vfci_clp"])
+                etiquetas = ["Reutilización interna", "Valorización externa", "Costos compartidos"]
+                valores.append(-compartido)
+                fig = go.Figure(go.Bar(
+                    x=etiquetas, y=valores,
+                    marker_color=["#087f70", "#2469a4", "#d97758"],
+                    text=[money(v) for v in valores], textposition="outside",
+                    hovertemplate="%{x}<br>%{y:,.0f} CLP<extra></extra>",
+                ))
+                fig.update_layout(
+                    height=310, margin=dict(l=12,r=12,t=35,b=75),
+                    plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                    showlegend=False, font=dict(color="#24425b",size=12),
+                    yaxis=dict(title="CLP",tickformat=",.0f",gridcolor="#e1eaf1",zeroline=True),
+                    xaxis=dict(tickangle=-30,automargin=True),
+                    bargap=.45,
+                )
+                fig.update_yaxes(rangemode="tozero")
+                st.plotly_chart(fig, use_container_width=True, config={"displayModeBar":False})
+                st.caption("VFCI-VE = beneficio interno neto + valorización externa neta − costos compartidos.")
+            if st.button("📐 Ver fórmulas, materiales y simulación", key="resumen_ir_vfci", use_container_width=True):
+                st.session_state.pagina_actual = "📐 Modelo VFCI-VE"
+                st.rerun()
+    with f2:
+        with st.container(border=True):
+            st.markdown("#### 📈 Valor actual neto · VAN")
+            if resultado_financiero is None:
+                st.metric("VAN incremental", "—")
+            else:
+                vfci = number(resultado_financiero["vfci_clp"])
+                tasa = number(resultado_financiero["tasa_descuento"])
+                periodo = max(1,int(number(resultado_financiero["periodo_beneficio"])))
+                inversion = number(resultado_financiero["inversion_adicional_clp"])
+                van = number(resultado_financiero["van_incremental_clp"])
+                st.metric("VAN incremental", money(van))
+                # Sensibilidad de la tasa, no proyección de flujos futuros observados.
+                tasas = [t / 1000 for t in range(0, 201, 10)]
+                vanes = [vfci/(1+t)**periodo-inversion for t in tasas]
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(
+                    x=[100*t for t in tasas],y=vanes,mode="lines",
+                    name="Sensibilidad del VAN",line=dict(color="#1763a1",width=3),
+                    fill="tozeroy",fillcolor="rgba(23,99,161,.09)",
+                    hovertemplate="Tasa %{x:.1f}%<br>VAN %{y:,.0f} CLP<extra></extra>"))
+                fig.add_trace(go.Scatter(
+                    x=[tasa*100],y=[van],mode="markers+text",name="Tasa actual",
+                    marker=dict(size=11,color="#0e9278",line=dict(width=2,color="white")),
+                    text=[money(van)],textposition="top center",
+                    hovertemplate="Tasa actual %{x:.2f}%<br>VAN %{y:,.0f} CLP<extra></extra>"))
+                fig.update_layout(
+                    height=310,margin=dict(l=12,r=16,t=35,b=55),
+                    plot_bgcolor="rgba(0,0,0,0)",paper_bgcolor="rgba(0,0,0,0)",
+                    showlegend=False,font=dict(color="#24425b",size=12),
+                    xaxis=dict(title="Tasa de descuento (%)",dtick=5,gridcolor="#edf1f5"),
+                    yaxis=dict(title="VAN (CLP)",tickformat=",.0f",gridcolor="#e1eaf1"),
+                )
+                st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False})
+                st.caption(f"Tasa vigente: {tasa*100:.2f}% · Período: {periodo} · "
+                           "La curva representa sensibilidad a la tasa de descuento.")
+            if st.button("📈 Ver flujo, fórmula y sensibilidad", key="resumen_ir_van", use_container_width=True):
+                st.session_state.pagina_actual = "📈 Evaluación VAN"
+                st.rerun()
     st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
 
     # Sankey por etapa constructiva, sin alterar las cifras de los indicadores.
@@ -1170,5 +1274,413 @@ if pagina == "💻 Software utilizado":
     st.markdown("**Publicación y mantenimiento:** el código se gestiona en GitHub y la aplicación se despliega en Streamlit Community Cloud. Las credenciales de Supabase se configuran mediante Streamlit Secrets; no se incluyen en el código fuente.")
     st.caption("R y RStudio no forman parte de las dependencias identificadas en esta versión de la aplicación.")
 
+
+# ---- Extensión financiera José Luis · simulación separada de registros oficiales ----
+import math as _math
+CATALOGO_PRECIOS_JL = [{'familia': 'Madera',
+  'material': 'Despuntes de madera maciza limpia',
+  'destino': 'Fabricación de astillas, viruta, biomasa',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Ecológica · recepción',
+  'condiciones': 'Pino Oregón, pino o costaneras del presupuesto. Consultar precio en origen o planta, humedad, tamaño, '
+                 'volumen mínimo y flete. Ver referencias históricas abajo.'},
+ {'familia': 'Madera',
+  'material': 'Retazos enteros aptos para reuso',
+  'destino': 'Reventa de madera recuperada',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Demotec · compra/venta',
+  'condiciones': 'Solo piezas útiles, dimensiones y condición comprobadas. Separar del lote de despuntes destinado a '
+                 'trituración.'},
+ {'familia': 'Madera',
+  'material': 'Viruta de madera limpia ya generada',
+  'destino': 'Materia prima para pellet/biomasa',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'INFOR · sept. 2026',
+  'condiciones': 'No es lo mismo que despuntes. Solo si el residuo real es viruta. Ver rango de precio en planta y '
+                 'conversión ilustrativa abajo.'},
+ {'familia': 'Madera',
+  'material': 'Aserrín limpio ya generado',
+  'destino': 'Materia prima para pellet/biomasa',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'INFOR · sept. 2026',
+  'condiciones': 'Solo si el residuo es aserrín segregado y aceptado. Humedad cambia peso y valor unitario.'},
+ {'familia': 'Acero',
+  'material': 'Perfil delgado / Metalcon / Zincalum',
+  'destino': 'Chatarra ferrosa liviana',
+  'precio_publicado': 130.0,
+  'precio_cotizado': None,
+  'fuente': 'Reciclaje San Francisco',
+  'condiciones': 'Categoría publicada: lata chatarra. Precio preliminar si el gestor clasifica estos recortes como lata; no '
+                 'es oferta específica de Metalcon. Caso académico: $120/kg (2022).'},
+ {'familia': 'Acero',
+  'material': 'Fierro largo clasificado',
+  'destino': 'Fundición de chatarra',
+  'precio_publicado': 160.0,
+  'precio_cotizado': None,
+  'fuente': 'Reciclaje San Francisco',
+  'condiciones': 'Solo para fierro largo aceptado en esa clasificación. Precio puesto en bodega. No sumar al lote de perfil '
+                 'delgado.'},
+ {'familia': 'Acero',
+  'material': 'Fierro corto clasificado',
+  'destino': 'Fundición de chatarra',
+  'precio_publicado': 170.0,
+  'precio_cotizado': None,
+  'fuente': 'Reciclaje San Francisco',
+  'condiciones': 'Solo para fierro corto aceptado en esa clasificación. Precio puesto en bodega.'},
+ {'familia': 'Planchas / revest.',
+  'material': 'OSB, MDF, HDF (incl. piso laminado)',
+  'destino': 'Reciclaje de madera industrial / gestor',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Arauco · planta Teno',
+  'condiciones': 'Arauco usa madera reciclada en tableros; no confirma compra ni aceptación de estos recortes específicos. '
+                 'No usar tarifa de madera limpia.'},
+ {'familia': 'Planchas / revest.',
+  'material': 'Panel SIP compuesto OSB/EPS',
+  'destino': 'Separación o valorización especializada',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Surpol · EPS segregado',
+  'condiciones': 'Presupuesto: 45 paneles SIP. No se acredita recepción de SIP compuesto; consultar costo de separación y '
+                 'aceptación de cada fracción.'},
+ {'familia': 'Planchas / revest.',
+  'material': 'Yeso-cartón (si se usó)',
+  'destino': 'Recuperación de yeso en nuevas planchas',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Volcán · memoria 2025',
+  'condiciones': 'Itemizado alternativo. Volcán declara valorización de residuos de clientes; no tarifa de compra. Estudio '
+                 '2022 documenta un costo de recepción.'},
+ {'familia': 'Planchas / revest.',
+  'material': 'Fibrocemento (si se usó)',
+  'destino': 'Gestión especializada / fracción mineral',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'MMA · Greenrec RCD',
+  'condiciones': 'Itemizado alternativo. Confirmar aceptación de este producto; no asumir que sea árido reciclable sin '
+                 'evaluación.'},
+ {'familia': 'Aislación',
+  'material': 'EPS limpio / restos de EIFS',
+  'destino': 'Reciclaje de poliestireno',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Surpol · recepción EPS',
+  'condiciones': 'Acepta restos de EPS de obra; consultar si es limpio, sin adhesivos ni mortero. No presume compra.'},
+ {'familia': 'Aislación',
+  'material': 'Lana mineral (si se usó)',
+  'destino': 'Gestor especializado',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Sin oferta confirmada',
+  'condiciones': 'Itemizado alternativo; confirmar generación, recepción y costo; no se identificó un comprador con '
+                 'precio.'},
+ {'familia': 'Pétreos',
+  'material': 'Hormigón endurecido / áridos',
+  'destino': 'Trituración para árido reciclado',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Río Claro · reciclaje',
+  'condiciones': 'Proyecto: hormigón y base estabilizada. El precio del árido ya chancado no es el precio del residuo. '
+                 'Consultar volumen mínimo y tarifa.'},
+ {'familia': 'Pétreos',
+  'material': 'Cerámicos quebrados (si se incluyen)',
+  'destino': 'Gestor RCD / áridos, si acepta',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'MMA · Greenrec RCD',
+  'condiciones': 'Fuera del alcance material de prueba de tres familias; incluir solo si se confirma ampliación y '
+                 'aceptación.'},
+ {'familia': 'Vidrio (condicional)',
+  'material': 'Vidrio plano de construcción',
+  'destino': 'Reciclaje de vidrio',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Recyglass · valorización',
+  'condiciones': 'Ventana termopanel en presupuesto; separar solo si realmente hay residuo y receptor admite vidrio '
+                 'correspondiente.'},
+ {'familia': 'PVC (condicional)',
+  'material': 'Recortes de perfil PVC de ventanas',
+  'destino': 'Reciclaje especializado',
+  'precio_publicado': None,
+  'precio_cotizado': None,
+  'fuente': 'Sin oferta confirmada',
+  'condiciones': 'No imputar valor al PVC de perfil ni tratarlo como PE/PET. Solo si hay recortes efectivamente generados.'},
+ {'familia': 'Aluminio (condicional)',
+  'material': 'Perfil de aluminio limpio',
+  'destino': 'Fundición / reciclaje de aluminio',
+  'precio_publicado': 1300.0,
+  'precio_cotizado': None,
+  'fuente': 'Remetaliza · lista compra',
+  'condiciones': 'Solo si el itemizado alternativo de aluminio se ejecutó (presupuesto indica PVC). Remetaliza: $1.300/kg; '
+                 'San Francisco: $2.000/kg. No contar unidad completa y fracciones.'},
+ {'familia': 'Bustamante et al. (2022)',
+  'material': 'Metalcon · Compra con transporte (2022)',
+  'destino': '120',
+  'precio_publicado': 120.0,
+  'precio_cotizado': None,
+  'fuente': '120',
+  'condiciones': 'Caso habitacional en Concepción. Precio histórico específico de Metalcon; incluye transporte. No '
+                 'actualizar por IPC sin contrastar mercado.'},
+ {'familia': 'Compra Chatarra',
+  'material': 'Acero · Chatarra general (21-08-2026)',
+  'destino': '120',
+  'precio_publicado': 120.0,
+  'precio_cotizado': None,
+  'fuente': '120',
+  'condiciones': 'Precio referencial de compra para chatarra; no una cotización de este proyecto.'}]
+
+def calcular_vfci(interno, externo, fijo_interno, fijo_compartido):
+    subtotal_interno = sum(r["recuperada_kg"] * (r["compra_evitada_kg"] + r["disposicion_evitada_kg"] - r["costo_recuperacion_kg"]) for r in interno)
+    vi = subtotal_interno - fijo_interno
+    detalle_externo = []
+    for r in externo:
+        bruto = r["libre_kg"] * r["aceptacion"] * r["precio_kg"]
+        variable = r["libre_kg"] * r["costo_variable_kg"]
+        evitado = r["disposicion_kg"] * r["tarifa_evitada_kg"]
+        neto = bruto - variable + evitado - r["fijo_externo"]
+        detalle_externo.append({**r, "venta_clp": bruto, "costo_variable_clp": variable, "disposicion_evitada_clp": evitado, "beneficio_neto_clp": neto})
+    ve = sum(r["beneficio_neto_clp"] for r in detalle_externo)
+    return {"bruto_interno": subtotal_interno, "interno": vi, "externo": ve, "compartido": fijo_compartido, "integral": vi + ve - fijo_compartido, "detalle_externo": detalle_externo}
+
+
+def escenario_desde_supabase():
+    """Prepara una simulación a partir de movimientos documentados, sin modificar BD.
+
+    No presume masas instaladas, tarifas ni aceptación no registradas.
+    """
+    base_i, base_e = [], []
+    observaciones = []
+    if not ok_movimientos:
+        return base_i, base_e, ["No fue posible consultar movimientos_valorizacion."]
+    if movimientos.empty:
+        return base_i, base_e, ["No existen movimientos de valorización registrados."]
+    validos = movimientos.loc[
+        movimientos["estado"].eq("Verificado documentalmente") &
+        movimientos["evidencia"].fillna("").astype(str).str.strip().ne("")
+    ].copy()
+    for _, r in validos.iterrows():
+        kg = number(r.get("kg_recuperados"))
+        generado = number(r.get("kg_generados"))
+        if kg <= 0:
+            observaciones.append(f"{r.get('material', 'Material')}: sin masa recuperada positiva; no se convirtió a CLP/kg.")
+            continue
+        material = str(r.get("material") or "Material sin nombre")
+        tipo = str(r.get("tipo") or "")
+        compra = number(r.get("compra_evitada_clp"))
+        disposicion = number(r.get("disposicion_evitada_clp"))
+        ingreso = number(r.get("ingreso_venta_clp"))
+        costo = number(r.get("costo_recuperacion_clp"))
+        if tipo == "Reutilización en obra":
+            base_i.append({"Material":material,"Instalada kg":max(generado,kg),
+                "Recuperada kg":kg,"Compra evitada $/kg":compra/kg,
+                "Disposición evitada $/kg":disposicion/kg,"Recuperación $/kg":costo/kg})
+        elif tipo in ("Reciclaje externo", "Venta"):
+            base_e.append({"Material":material,"Destino":str(r.get("destino") or tipo),
+                "Libre kg":kg,"Aceptación %":100.,"Precio $/kg":ingreso/kg,
+                "Costo variable $/kg":costo/kg,"Disposición evitada kg":kg if disposicion else 0.,
+                "Tarifa evitada $/kg":disposicion/kg,"Fijo externo $":0.})
+            if tipo == "Reciclaje externo" and ingreso == 0:
+                observaciones.append(f"{material}: reciclaje sin ingreso de venta acreditado; no se asignó precio de catálogo.")
+        else:
+            observaciones.append(f"{material}: tratamiento '{tipo}' sin ruta VFCI; se excluye.")
+    observaciones.append("Las masas 'instaladas' del escenario importado son referencias provisionales basadas en masa generada; no representan masa realmente instalada. RMV requiere levantamiento específico.")
+    observaciones.append("Se consideran costos de recuperación por movimiento. Revisar costos fijos y compartidos, no inferibles de estas tablas.")
+    return base_i, base_e, observaciones
+
+
+def _vfci_escenario():
+    filas = db.table("vfci_escenarios").select("*").eq("codigo", "JL_20261218").limit(1).execute().data or []
+    if not filas:
+        raise ValueError("No existe el escenario financiero en Supabase.")
+    return filas[0]
+
+
+def _vfci_tabla(nombre, escenario_id):
+    return pd.DataFrame(db.table(nombre).select("*").eq("escenario_id", escenario_id).order("id").execute().data or [])
+
+
+def _vfci_guardar(nombre, original, editado, campos, escenario_id):
+    if not st.session_state.get("admin", False):
+        raise PermissionError("Debes iniciar sesión como administrador.")
+    if len(editado) != len(original) or editado["id"].tolist() != original["id"].tolist():
+        raise ValueError("No se permite añadir, eliminar ni cambiar identificadores desde este editor.")
+    for _, fila in editado.iterrows():
+        anterior = original.loc[original["id"] == fila["id"]].iloc[0]
+        cambios = {}
+        for campo in campos:
+            actual = fila[campo]
+            previo = anterior[campo]
+            if pd.isna(actual): actual = None
+            if pd.isna(previo): previo = None
+            if actual != previo:
+                cambios[campo] = actual.item() if hasattr(actual, "item") else actual
+        if cambios:
+            db.table(nombre).update(cambios).eq("id", int(fila["id"])).eq("escenario_id", escenario_id).execute()
+
+
+def _vfci_refrescar():
+    st.cache_data.clear()
+    for clave in ("jl_ultimo_modelo", "jl_ultimo_vfci"):
+        st.session_state.pop(clave, None)
+    st.rerun()
+
+
+def modelo_interactivo():
+    st.subheader("📐 Modelo financiero circular integral · VFCI-VE")
+    try:
+        e = _vfci_escenario()
+        d = _vfci_tabla("vfci_detalle_materiales", e["id"])
+        r = db.table("vfci_resultados").select("*").eq("codigo", e["codigo"]).single().execute().data
+    except Exception as exc:
+        st.error(f"No se pudieron consultar los datos financieros: {exc}")
+        return
+    st.caption(f"Fecha de corte: {e['fecha_corte']} · Datos de Supabase")
+    if st.button("🔄 Actualizar cálculos desde Supabase", key="vfci_refrescar"):
+        _vfci_refrescar()
+    with st.expander("Fórmulas y criterios de cálculo", expanded=True):
+        st.latex(r"V_I=\sum_i q_i^R(p_i+d_i-c_i)-F_I")
+        st.latex(r"V_E=\sum_j[q_j^E\eta_j P_j-q_j^E u_j+m_j^D d_j^E-F_j^E]")
+        st.latex(r"VFCI\text{-}VE=V_I+V_E-F_C")
+        st.latex(r"RMV=\frac{\text{kg recuperados}}{\text{kg instalados}}\times100")
+    a,b,c,dcol = st.columns(4)
+    a.metric("Interno bruto", money(r["interno_bruto"]))
+    b.metric("Interno neto", money(r["interno_neto"]))
+    c.metric("Externo neto", money(r["externo_neto"]))
+    dcol.metric("VFCI-VE", money(r["vfci_clp"]))
+    st.metric("Recuperación de materiales (RMV)", f"{number(r['rmv'])*100:.2f}%")
+    st.markdown("#### Parámetros generales")
+    campos_esc = ["masa_instalada_kg", "meta_recuperacion", "costo_fijo_interno_clp", "costo_fijo_compartido_clp"]
+    etiquetas = {"masa_instalada_kg":"Masa instalada (kg)","meta_recuperacion":"Meta de recuperación (fracción 0–1)","costo_fijo_interno_clp":"Costo fijo interno (CLP)","costo_fijo_compartido_clp":"Costo fijo compartido (CLP)"}
+    admin = st.session_state.get("admin", False)
+    with st.form("vfci_form_parametros"):
+        columnas = st.columns(2)
+        valores = {}
+        for i, campo in enumerate(campos_esc):
+            valores[campo] = columnas[i%2].number_input(etiquetas[campo], value=float(e[campo] or 0), min_value=0.0, max_value=1.0 if campo=="meta_recuperacion" else None, disabled=not admin, key="v6_"+campo)
+        enviar = st.form_submit_button("💾 Guardar parámetros VFCI-VE", disabled=not admin)
+    if enviar:
+        try:
+            db.table("vfci_escenarios").update(valores).eq("id", e["id"]).execute()
+            st.success("Parámetros guardados.")
+            _vfci_refrescar()
+        except Exception as exc: st.error(f"No se pudo guardar: {exc}")
+    st.markdown("#### Materiales y rutas de valorización")
+    st.caption("Los cambios en cantidades, precios y costos se guardan únicamente al presionar el botón de administración.")
+    cols = ["id","modalidad","material","destino","masa_instalada_kg","masa_recuperada_kg","precio_compra_evitada_clp_kg","disposicion_evitada_clp_kg","costo_recuperacion_clp_kg","masa_libre_kg","tasa_aceptacion","precio_venta_clp_kg","costo_variable_externo_clp_kg","masa_disposicion_evitada_kg","tarifa_disposicion_evitada_clp_kg","costo_fijo_ruta_clp","compra_pagada_clp","donacion_clp","otros_aportes_clp"]
+    original = d[cols].copy()
+    editado = st.data_editor(original, hide_index=True, use_container_width=True, disabled=True if not admin else ["id","modalidad","material","destino"], num_rows="fixed", key="v6_editor_materiales")
+    if st.button("💾 Guardar materiales y recalcular", disabled=not admin, key="v6_guardar_materiales"):
+        try:
+            numeros = [c for c in cols if c not in ("id","modalidad","material","destino")]
+            for campo in numeros:
+                editado[campo] = pd.to_numeric(editado[campo], errors="raise")
+                if editado[campo].isna().any() or (editado[campo] < 0).any(): raise ValueError(f"Valores inválidos en {campo}")
+            if (editado["tasa_aceptacion"] > 1).any(): raise ValueError("La tasa de aceptación debe estar entre 0 y 1.")
+            _vfci_guardar("vfci_detalle_materiales", original, editado, numeros, e["id"])
+            st.success("Materiales actualizados.")
+            _vfci_refrescar()
+        except Exception as exc: st.error(f"No se pudo guardar: {exc}")
+    st.markdown("#### Desglose de valorización")
+    interno = d[d["modalidad"] == "interna"].copy()
+    externo = d[d["modalidad"] == "externa"].copy()
+    if not interno.empty:
+        interno["Beneficio CLP"] = interno["masa_recuperada_kg"].astype(float)*(interno["precio_compra_evitada_clp_kg"].astype(float)+interno["disposicion_evitada_clp_kg"].astype(float)-interno["costo_recuperacion_clp_kg"].astype(float))
+        st.dataframe(interno[["material","masa_recuperada_kg","Beneficio CLP"]],hide_index=True,use_container_width=True)
+        fig=go.Figure(go.Bar(x=interno["material"],y=interno["Beneficio CLP"],marker_color="#16876b",text=interno["Beneficio CLP"],texttemplate="$%{text:,.0f}",textposition="outside"))
+        fig.update_layout(height=330,xaxis_tickangle=-30,margin=dict(b=90,t=30),yaxis_title="CLP")
+        st.plotly_chart(fig,use_container_width=True)
+    if not externo.empty:
+        st.dataframe(externo[["material","destino","masa_libre_kg","tasa_aceptacion","precio_venta_clp_kg","costo_variable_externo_clp_kg","costo_fijo_ruta_clp"]],hide_index=True,use_container_width=True)
+    if not admin: st.info("Para modificar y guardar estos datos, inicia sesión como administrador en el menú lateral.")
+    if st.button("📈 Ver evaluación VAN", key="v6_ir_van"):
+        st.session_state.pagina_actual="📈 Evaluación VAN"; st.rerun()
+
+
+def evaluar_van():
+    st.subheader("📈 Evaluación financiera · VAN")
+    try:
+        e=_vfci_escenario()
+        r=db.table("vfci_resultados").select("*").eq("codigo",e["codigo"]).single().execute().data
+        flujos=_vfci_tabla("vfci_flujos",e["id"])
+    except Exception as exc:
+        st.error(f"No se pudo consultar el VAN: {exc}"); return
+    st.caption(f"Fecha de corte: {e['fecha_corte']} · Cálculo conectado a Supabase")
+    a,b,c=st.columns(3)
+    a.metric("VFCI-VE",money(r["vfci_clp"]))
+    b.metric("VAN incremental",money(r["van_incremental_clp"]))
+    c.metric("VAN con circularidad",money(r["van_circular_clp"]))
+    st.latex(r"VAN_{inc}=\frac{VFCI\text{-}VE}{(1+k)^t}-I_0")
+    st.latex(r"VAN_{circular}=VAN_{base}+VAN_{inc}")
+    admin=st.session_state.get("admin",False)
+    with st.form("v6_van_form"):
+        c1,c2=st.columns(2)
+        tasa=c1.number_input("Tasa de descuento anual (%)",min_value=0.0,max_value=100.0,value=float(e["tasa_descuento"])*100,disabled=not admin)
+        periodo=c2.number_input("Período de percepción del beneficio (años)",min_value=0.0,max_value=100.0,value=float(e["periodo_beneficio"]),disabled=not admin)
+        inversion=c1.number_input("Inversión adicional inicial (CLP)",min_value=0.0,value=float(e["inversion_adicional_clp"]),disabled=not admin)
+        base=c2.number_input("VAN base (CLP)",value=float(e["van_base_clp"]),disabled=not admin)
+        enviar=st.form_submit_button("💾 Guardar parámetros VAN",disabled=not admin)
+    if enviar:
+        try:
+            db.table("vfci_escenarios").update({"tasa_descuento":tasa/100,"periodo_beneficio":periodo,"inversion_adicional_clp":inversion,"van_base_clp":base}).eq("id",e["id"]).execute()
+            st.success("Parámetros VAN guardados.");_vfci_refrescar()
+        except Exception as exc: st.error(f"No se pudo guardar: {exc}")
+    st.markdown("#### Sensibilidad a la tasa de descuento")
+    vfci=number(r["vfci_clp"]); actual=number(r["tasa_descuento"])
+    tasas=sorted(set([0,.025,.05,.075,.10,.125,.15,.20,actual]))
+    valores=[vfci/(1+t)**float(e["periodo_beneficio"])-number(e["inversion_adicional_clp"]) for t in tasas]
+    fig=go.Figure()
+    fig.add_trace(go.Scatter(x=[t*100 for t in tasas],y=valores,mode="lines+markers",name="VAN incremental",line=dict(color="#1763a1",width=3),hovertemplate="Tasa: %{x:.2f}%<br>VAN: $%{y:,.0f}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=[actual*100],y=[number(r["van_incremental_clp"])],mode="markers",name="Tasa vigente",marker=dict(color="#16876b",size=13)))
+    fig.update_layout(height=370,xaxis_title="Tasa de descuento (%)",yaxis_title="VAN (CLP)",margin=dict(t=35,b=55),hovermode="x unified")
+    st.plotly_chart(fig,use_container_width=True)
+    st.dataframe(pd.DataFrame({"Tasa (%)":[t*100 for t in tasas],"VAN incremental (CLP)":valores}),hide_index=True,use_container_width=True)
+    st.markdown("#### Flujos financieros registrados")
+    st.caption("Los flujos se conservan como registros independientes. La vista actual calcula el VAN a partir del VFCI-VE y del período seleccionado; no suma estos flujos al VAN para evitar duplicidades.")
+    if flujos.empty:
+        st.info("No hay flujos adicionales registrados.")
+    else:
+        st.dataframe(flujos,hide_index=True,use_container_width=True)
+    if not admin: st.info("Para modificar los parámetros del VAN, inicia sesión como administrador.")
+
+
+def matriz_precios():
+    st.subheader("🏷️ Precios de valorización de residuos")
+    try:
+        df=pd.DataFrame(db.table("vfci_precios_residuos").select("*").order("fila_origen").execute().data or [])
+    except Exception as exc:
+        st.error(f"No se pudieron consultar los precios: {exc}");return
+    if df.empty:
+        st.info("No existen precios registrados.");return
+    admin=st.session_state.get("admin",False)
+    editables=["cotizacion_efectiva_clp_kg","evidencia","fuente","condiciones"]
+    mostrar=["id","familia","material","destino","precio_publicado_clp_kg"]+editables
+    original=df[mostrar].copy()
+    modificado=st.data_editor(original,hide_index=True,use_container_width=True,num_rows="fixed",disabled=True if not admin else [c for c in mostrar if c not in editables],key="v6_precios_editor")
+    if st.button("💾 Guardar precios",disabled=not admin,key="v6_precios_guardar"):
+        try:
+            for _,fila in modificado.iterrows():
+                anterior=original[original["id"]==fila["id"]].iloc[0]
+                cambios={}
+                for campo in editables:
+                    v=fila[campo];prev=anterior[campo]
+                    v=None if pd.isna(v) else v
+                    prev=None if pd.isna(prev) else prev
+                    if v!=prev: cambios[campo]=v.item() if hasattr(v,"item") else v
+                if cambios:db.table("vfci_precios_residuos").update(cambios).eq("id",int(fila["id"])).execute()
+            st.success("Precios guardados.");_vfci_refrescar()
+        except Exception as exc:st.error(f"No se pudieron guardar los precios: {exc}")
+    if not admin:st.info("Acceso de consulta. La edición requiere iniciar sesión como administrador.")
+
+if pagina == "📐 Modelo VFCI-VE":
+    modelo_interactivo()
+if pagina == "📈 Evaluación VAN":
+    evaluar_van()
+if pagina == "🏷️ Precios de residuos":
+    matriz_precios()
+
 st.divider()
-st.caption("Vivienda Esperanza · Tablero de trabajo. Las cifras referenciales y simulaciones no sustituyen mediciones ni respaldos documentales. Identidad institucional sujeta a autorización.")
+st.caption("Vivienda Esperanza · Tablero de gestión y evaluación económica circular · Identidad institucional sujeta a autorización.")
