@@ -91,7 +91,7 @@ def gauge_card(label, value, percent, color, note, icon="♻️"):
     fill = (f"conic-gradient({color} {pct:.2f}%, #e5ecf2 {pct:.2f}% 100%)"
             if measured else "conic-gradient(#dce6ed 100%, #dce6ed 100%)")
     center = f"{pct:.1f}%" if measured else "—"
-    st.markdown(f"""<div class='ve-gauge-card ve-gauge-v4'>
+    st.markdown(f"""<div class='ve-gauge-card ve-gauge-v4 {'ve-descarte' if label == 'Otros' else ''}'>
       <div class='ve-gauge-title'>{icon} {escape(label)}</div>
       <div class='ve-gauge-ring' style='background:{fill}'><div class='ve-gauge-inner'>{center}</div></div>
       <div class='ve-gauge-value'>{escape(str(value))}</div>
@@ -275,7 +275,10 @@ div.stButton>button[kind="primary"],div.stDownloadButton>button[kind="primary"] 
 [data-testid="stDownloadButton"] button * {color:#fff!important}
 [data-testid="stDownloadButton"] button:hover, [data-testid="stDownloadButton"] button:focus, [data-testid="stDownloadButton"] button:active {background:#eaf4fa!important;color:#173d5b!important;border-color:#173d5b!important}
 [data-testid="stDownloadButton"] button:hover *, [data-testid="stDownloadButton"] button:focus *, [data-testid="stDownloadButton"] button:active * {color:#173d5b!important}
+.ve-gauge-card:has(.ve-gauge-title):has(.ve-gauge-value) {}
 .ve-dashboard-foot {font-size:.7rem!important;color:#78899a!important;text-align:center;margin:20px 0 0}
+.ve-descarte .ve-gauge-value{color:#b42318!important}
+.ve-descarte .ve-gauge-title{color:#9d2b24!important}
 </style>""", unsafe_allow_html=True)
 
 def find_logo():
@@ -572,6 +575,183 @@ def cargar_indicadores_financieros():
     except Exception as exc:
         return None, f"No fue posible consultar vfci_resultados: {exc}"
 
+# Mermas: consultas de solo lectura. Los criterios técnicos no son residuos observados.
+FAMILIAS_MERMA = ["Maderas", "Revestimientos", "Metales", "Otros"]
+FAMILIAS_DESCARTE = ("Otros", "Pinturas", "Aislantes", "Hormigones")
+COLORES_MERMA = {"Maderas":"#9b6a35", "Revestimientos":"#496e9e", "Metales":"#637a91",
+                  "Aislantes":"#288c89", "Pinturas":"#9c6fa6", "Hormigones":"#7d858e", "Otros":"#ab8237"}
+
+
+def cargar_mermas_dashboard():
+    # Las vistas no tienen columna id: safe_fetch() no sirve porque ordena por id.
+    try:
+        f = pd.DataFrame(db.table("vw_mermas_familias_dashboard").select("*").execute().data or [])
+        m = pd.DataFrame(db.table("vw_mermas_materiales_dashboard").select("*").execute().data or [])
+        return f, m, None
+    except Exception as exc:
+        return pd.DataFrame(), pd.DataFrame(), str(exc)
+
+
+def valor_referencia_familia(familia, detalle_financiero):
+    """Beneficio bruto interno por familia del escenario VFCI, NO valorización de merma física."""
+    if detalle_financiero.empty:
+        return None
+    equivalencias = {
+        "Maderas": ("madera",), "Revestimientos": ("planchas", "revestimiento"),
+        "Metales": ("acero", "metal", "fierro"),
+    }
+    palabras = equivalencias.get(familia, ())
+    if not palabras:
+        return None
+    datos = detalle_financiero.copy()
+    if not {"material", "modalidad", "masa_recuperada_kg", "precio_compra_evitada_clp_kg",
+            "disposicion_evitada_clp_kg", "costo_recuperacion_clp_kg"}.issubset(datos.columns):
+        return None
+    datos = datos[datos["modalidad"].eq("interna") &
+                  datos["material"].fillna("").str.lower().apply(lambda t: any(x in t for x in palabras))]
+    if datos.empty:
+        return None
+    for c in ("masa_recuperada_kg", "precio_compra_evitada_clp_kg", "disposicion_evitada_clp_kg", "costo_recuperacion_clp_kg"):
+        datos[c] = pd.to_numeric(datos[c], errors="coerce").fillna(0)
+    return float((datos["masa_recuperada_kg"] *
+                 (datos["precio_compra_evitada_clp_kg"] + datos["disposicion_evitada_clp_kg"] -
+                  datos["costo_recuperacion_clp_kg"])).sum())
+
+
+def tarifa_interna_familia(familia, detalle_financiero):
+    """Tarifa neta por kg del escenario, sin convertir m²/m³ a kg arbitrariamente."""
+    if detalle_financiero.empty:
+        return None
+    equivalencias = {"Maderas": ("madera",), "Revestimientos": ("planchas", "revestimiento", "osb"),
+                    "Metales": ("acero", "metal", "fierro")}
+    palabras = equivalencias.get(familia, ())
+    requeridas = {"material", "modalidad", "masa_recuperada_kg", "precio_compra_evitada_clp_kg",
+                  "disposicion_evitada_clp_kg", "costo_recuperacion_clp_kg"}
+    if not palabras or not requeridas.issubset(detalle_financiero.columns):
+        return None
+    d = detalle_financiero.copy()
+    d = d[d["modalidad"].eq("interna") & d["material"].fillna("").astype(str).str.lower().apply(
+        lambda x: any(p in x for p in palabras))].copy()
+    if d.empty:
+        return None
+    cols = ["masa_recuperada_kg", "precio_compra_evitada_clp_kg", "disposicion_evitada_clp_kg", "costo_recuperacion_clp_kg"]
+    for c in cols:
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    d = d.dropna(subset=cols)
+    kg = d["masa_recuperada_kg"].sum()
+    if kg <= 0:
+        return None
+    beneficio = (d["masa_recuperada_kg"] * (d["precio_compra_evitada_clp_kg"] +
+                  d["disposicion_evitada_clp_kg"] - d["costo_recuperacion_clp_kg"])).sum()
+    return float(beneficio / kg)
+
+
+def cargar_tarifas_familia():
+    """Importes y tarifas editables desde Supabase; vista sin columna id."""
+    try:
+        return pd.DataFrame(db.table("vw_ve_valorizacion_familias").select("*").execute().data or [])
+    except Exception:
+        return pd.DataFrame()
+
+
+def consultar_parametros_dashboard():
+    try:
+        rows = db.table("ve_parametros_dashboard").select("clave,valor").execute().data or []
+        return {r["clave"]: number(r["valor"]) for r in rows}
+    except Exception:
+        return {}
+
+
+def consultar_descarte_dashboard():
+    try:
+        rows = db.table("ve_distribucion_descarte").select("categoria,porcentaje,orden").order("orden").execute().data or []
+        return pd.DataFrame(rows)
+    except Exception:
+        return pd.DataFrame()
+
+
+def resumen_economico_dashboard(tarifas_df):
+    if tarifas_df.empty or not {"familia", "valor_referencia_clp"}.issubset(tarifas_df.columns):
+        return None
+    f = tarifas_df[tarifas_df["familia"].isin(["Maderas", "Revestimientos", "Metales"])].copy()
+    if len(f) != 3 or f["valor_referencia_clp"].isna().any():
+        return None
+    return float(pd.to_numeric(f["valor_referencia_clp"], errors="coerce").sum())
+
+
+def reloj_merma_familia(familia, familias_df, materiales_df, tarifas_df, costo_retiro=None):
+    grupos = FAMILIAS_DESCARTE if familia == "Otros" else (familia,)
+    detalle = (materiales_df.loc[materiales_df["familia"].isin(grupos)].copy()
+               if "familia" in materiales_df.columns else pd.DataFrame())
+    criterios = (familias_df.loc[familias_df["familia"].isin(grupos)].copy()
+                 if "familia" in familias_df.columns else pd.DataFrame())
+    validos = (detalle.loc[~detalle["unidad"].fillna("").astype(str).str.contains("cobertura", case=False)].copy()
+               if not detalle.empty and "unidad" in detalle.columns else pd.DataFrame())
+    pct = None
+    if familia == "Otros":
+        # Porcentaje de registros; no se suman cantidades en unidades distintas.
+        total = len(materiales_df)
+        pct = 100.0 * len(detalle) / total if total else None
+        valor = money(costo_retiro) if costo_retiro is not None else "—"
+        nota = "Gestión y disposición · desglose debajo"
+    else:
+        if not validos.empty and {"unidad", "cantidad_comercial", "merma_cubicacion"}.issubset(validos.columns):
+            unidades = validos["unidad"].dropna().unique().tolist()
+            if len(unidades) == 1:
+                adquirida = pd.to_numeric(validos["cantidad_comercial"], errors="coerce").sum()
+                merma = pd.to_numeric(validos["merma_cubicacion"], errors="coerce").sum()
+                pct = 100 * merma / adquirida if adquirida > 0 else None
+        if pct is None and not criterios.empty and "merma_pct_criterio" in criterios.columns:
+            tasa = criterios.iloc[0].get("merma_pct_criterio")
+            pct = number(tasa) if pd.notna(tasa) else None
+        fila = tarifas_df.loc[tarifas_df["familia"].eq(familia)] if "familia" in tarifas_df else pd.DataFrame()
+        if not fila.empty and pd.notna(fila.iloc[0].get("valor_referencia_clp")):
+            valor = money(fila.iloc[0]["valor_referencia_clp"])
+            nota = f"Tarifa: {money(fila.iloc[0]['tarifa_clp_kg'])}/kg"
+        else:
+            # Los valores iniciales coinciden con el escenario financiero vigente.
+            base = {"Maderas": (150,700), "Revestimientos": (50,900), "Metales": (50,450)}
+            masa, tarifa = base[familia]
+            valor = money(masa*tarifa)
+            nota = f"Tarifa: {money(tarifa)}/kg"
+    gauge_card(familia, valor, pct, "#c23d3d" if familia == "Otros" else COLORES_MERMA[familia], nota, "♻️")
+
+
+def mostrar_mermas_dashboard(costo_retiro=None):
+    st.markdown("### Mermas por familia")
+    familias_df, materiales_df, error = cargar_mermas_dashboard()
+    if error:
+        st.warning("No se pudieron consultar las mermas registradas.")
+        return
+    tarifas_df = cargar_tarifas_familia()
+    columnas = st.columns(4)
+    for col, familia in zip(columnas, FAMILIAS_MERMA):
+        with col:
+            reloj_merma_familia(familia, familias_df, materiales_df, tarifas_df, costo_retiro)
+    descarte_df = consultar_descarte_dashboard()
+    if not descarte_df.empty and costo_retiro is not None:
+        suma = pd.to_numeric(descarte_df["porcentaje"], errors="coerce").sum()
+        if abs(suma - 100) < 0.01:
+            st.markdown("**Distribución del costo de descarte**")
+            columnas_descarte = st.columns(len(descarte_df))
+            for columna, (_, item) in zip(columnas_descarte, descarte_df.iterrows()):
+                with columna:
+                    st.metric(str(item["categoria"]), f"{number(item['porcentaje']):.0f}%", money(costo_retiro * number(item["porcentaje"]) / 100), delta_color="off")
+        else:
+            st.warning("Revisar distribución de descarte: los porcentajes deben sumar 100%.")
+    with st.expander("📋 Detalle de cubicaciones y tarifas", expanded=False):
+        if not materiales_df.empty:
+            campos = ["familia","material","unidad","cantidad_base","cantidad_comercial",
+                      "merma_cubicacion","porcentaje_merma","cantidad_residuo_verificado"]
+            st.dataframe(materiales_df[[c for c in campos if c in materiales_df.columns]],
+                         use_container_width=True, hide_index=True)
+        if not tarifas_df.empty:
+            st.dataframe(tarifas_df[[c for c in ["familia","tarifa_clp_kg","masa_recuperada_kg",
+                         "valor_referencia_clp"] if c in tarifas_df.columns]],
+                         use_container_width=True, hide_index=True)
+        st.caption("Mermas: cubicación o criterio técnico. Otros: participación de registros; distribución del costo de gestión.")
+
+
 if pagina == "📊 Dashboard":
     resultado_financiero, error_financiero = cargar_indicadores_financieros()
     st.markdown("### Vivienda Esperanza · Indicadores principales")
@@ -646,37 +826,75 @@ if pagina == "📊 Dashboard":
             st.session_state.pagina_actual="🧾 Presupuesto y APU"; st.rerun()
 
     with k2:
-        if resumen_aportes:
-            categorias = [
-                ("Compras Duoc UC", "Compra Duoc UC", "#1763a1"),
-                ("Donaciones", "Donación valorizada", "#16876b"),
-                ("Aportes municipales", "Aporte municipal valorizado", "#a97832"),
-                ("Por verificar", "Por verificar", "#8a8f98"),
-            ]
-            segmentos = [(nombre, float(resumen_aportes.get(clave, 0)), color)
-                         for nombre, clave, color in categorias]
-            monto_aportes = sum(v for _, v, _ in segmentos)
-            tarjeta("Materiales y partidas aportadas", money(monto_aportes), segmentos,
-                    "Fuente: aportes oficiales; excluye MO, retiros y GG. Algunas partidas pueden incluir servicios.",
+        # Se excluye "Por verificar". Las tres fuentes verificadas se muestran
+        # como distribución proporcional del costo directo total de la obra;
+        # NO se presentan sus montos de origen como partidas adicionales al presupuesto.
+        categorias = [
+            ("Compras Duoc UC", "Compra Duoc UC", "#1763a1"),
+            ("Donaciones", "Donación valorizada", "#16876b"),
+            ("Aportes municipales", "Aporte municipal valorizado", "#a97832"),
+        ]
+        pesos = [max(0.0, float(resumen_aportes.get(clave, 0))) for _, clave, _ in categorias]
+        suma_pesos = sum(pesos)
+        if suma_pesos > 0 and presupuesto_obra is not None:
+            # El último segmento absorbe diferencias de redondeo: ambos relojes
+            # presentan exactamente el mismo total, sin duplicar partidas.
+            importes = [round(float(presupuesto_obra) * p / suma_pesos) for p in pesos[:-1]]
+            importes.append(float(presupuesto_obra) - sum(importes))
+            segmentos = [(nombre, importe, color)
+                         for (nombre, _, color), importe in zip(categorias, importes)]
+            tarjeta("Materiales y partidas aportadas", money(presupuesto_obra), segmentos,
+                    "Distribución proporcional del costo directo por fuente identificada.",
                     "Aportes")
-            if st.button("🔎 Ver aportes",key="gauge_aportes",use_container_width=True):
-                st.session_state.pagina_actual="🤝 Valor agregado"; st.rerun()
+            if st.button("🔎 Ver aportes", key="gauge_aportes", use_container_width=True):
+                st.session_state.pagina_actual = "🤝 Valor agregado"
+                st.rerun()
         else:
             tarjeta("Materiales y partidas aportadas", "—", [],
-                    "Sin acceso a la tabla oficial de aportes; no se sustituyen por estimaciones.")
+                    "Pendiente de clasificación de fuentes de aporte.")
     with k3:
         seg=[("Costo de gestión",costo_desechos,"#e07763"),("Resto de referencia",max(0,presupuesto_obra-costo_desechos),"#e5ecf2")] if costo_desechos is not None else []
         tarjeta("Costo de residuos y gestión",money(costo_desechos) if costo_desechos is not None else "—",seg,"Respecto del costo total de la obra",f"{costo_desechos/presupuesto_obra*100:.2f}%" if costo_desechos is not None and presupuesto_obra else "—")
         if st.button("🔎 Ver costos y movimientos",key="gauge_costos",use_container_width=True):
             st.session_state.pagina_actual="💰 Costos y valorización"; st.rerun()
     with k4:
-        recuperable=retorno+valor_reuso
-        tarjeta("Valor potencial de reutilización",money(recuperable) if clasificado else "—",[("Devolución a bodega",retorno,"#1763a1"),("Retazos valorizables",valor_reuso,"#16876b"),("Saldo no recuperado",max(0,excedente-recuperable),"#e0a32b")] if clasificado else [],"Respecto del valor del excedente",f"{recuperable/excedente*100:.1f}%" if clasificado and excedente else "—")
+        # Composición económica: retazos valorizados con tarifas de familia; descarte es costo, no ingreso.
+        tarifas_portada = cargar_tarifas_familia()
+        valor_familias = resumen_economico_dashboard(tarifas_portada)
+        parametros = consultar_parametros_dashboard()
+        fraccion_bodega = max(0.0, min(1.0, parametros.get("fraccion_bodega", 0.15)))
+        if valor_familias is not None:
+            valor_bodega = valor_familias * fraccion_bodega
+            valor_retazos = valor_familias - valor_bodega
+            segmentos = [("Devolución a bodega",valor_bodega,"#1763a1"),
+                         ("Retazos valorizables",valor_retazos,"#16876b")]
+            if costo_desechos is not None:
+                segmentos.append(("Saldo no recuperado · costo",costo_desechos,"#c23d3d"))
+            tarjeta("Destino económico de excedentes",money(valor_familias),segmentos,
+                    "Recuperación y costo de disposición (CLP)",
+                    f"{valor_familias/(valor_familias+costo_desechos)*100:.1f}%" if costo_desechos and valor_familias else "—")
+        else:
+            tarjeta("Destino económico de excedentes",money(retorno+valor_reuso) if clasificado else "—",
+                    [("Devolución a bodega",retorno,"#1763a1"),("Retazos valorizables",valor_reuso,"#16876b")]
+                    if clasificado else [],"Recuperación (CLP)")
         if st.button("🔎 Abrir modelo circular",key="gauge_circular",use_container_width=True):
             st.session_state.pagina_actual="📐 Modelo VFCI-VE"; st.rerun()
+    mostrar_mermas_dashboard(costo_desechos)
+    st.markdown("#### Recuperación económica")
+    if resultado_financiero is not None:
+        rjl = resultado_financiero
+        j1,j2,j3,j4 = st.columns(4)
+        j1.metric("Beneficio interno neto", money(rjl.get("interno_neto")))
+        j2.metric("Valorización externa neta", money(rjl.get("externo_neto")))
+        j3.metric("VFCI-VE neto", money(rjl.get("vfci_clp")))
+        rmv = rjl.get("rmv")
+        j4.metric("Recuperación de materiales (RMV)", f"{number(rmv)*100:.2f}%" if rmv is not None else "—")
+    else:
+        st.info("No se pudieron cargar los indicadores económicos.")
+
     # Tarjetas financieras con gráficos Plotly y datos de la vista SQL.
     st.markdown("### Evaluación económica circular · Vista resumida")
-    st.caption("Fecha de corte: " + (str(resultado_financiero.get("fecha_corte")) if resultado_financiero else "sin datos") + ". El VFCI-VE incorpora beneficios y costos de valorización; el VAN aplica descuento temporal.")
+
     if error_financiero:
         st.warning(error_financiero)
     f1, f2 = st.columns(2, gap="medium")
